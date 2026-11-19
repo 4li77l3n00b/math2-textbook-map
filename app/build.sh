@@ -5,4 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ -d node_modules ] || npm install --no-fund --no-audit
 # NO_STRIP：linuxdeploy 自带的 strip 处理不了较新的系统库，Arch 系上打 AppImage 需要跳过
-NO_STRIP=true npx tauri build "$@"
+# node 不能运行时（例如系统库升级后 nodejs 还没跟上）改用 bun 跑同一个 tauri 命令行
+if node -e '' 2>/dev/null; then
+  NO_STRIP=true npx tauri build "$@"
+else
+  NO_STRIP=true bun node_modules/.bin/tauri build "$@"
+fi
