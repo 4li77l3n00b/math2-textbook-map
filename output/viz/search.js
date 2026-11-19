@@ -17,8 +17,10 @@
     const tname = t => (t.kp != null ? K[t.kp].n : D.cards[t.c].ti);
     for (const q of D.questions) {
       const me = (q.me || []).map(m => D.methods[m[0]] && D.methods[m[0]].n).join(' ');
-      out.push({ g: 'q', y: String(q.y), lb: norm(q.lb), t: norm(`${q.y}年 ${q.y} 第${q.lb}题`), b: norm(q.stem + ' ' + q.to.map(tname).join(' ') + ' ' + me),
-        html: () => `<div class="gs-t">${q.y} 年 第 ${esc(q.lb)} 题 <span class="badge muted">${TYPE[q.ty]}</span></div><div class="gs-s">${stemHtml(q)}</div>`,
+      // own marks and notes are searchable too ("错题", a word from a note)
+      const mk = MARKS[q.id] ? MARK_KINDS.filter(([k]) => MARKS[q.id].k.includes(k)).map(x => x[2]).join(' ') + ' ' + MARKS[q.id].n : '';
+      out.push({ g: 'q', y: String(q.y), lb: norm(q.lb), t: norm(`${q.y}年 ${q.y} 第${q.lb}题 ${mk}`), b: norm(q.stem + ' ' + q.to.map(tname).join(' ') + ' ' + me),
+        html: () => `<div class="gs-t">${q.y} 年 第 ${esc(q.lb)} 题 <span class="badge muted">${TYPE[q.ty]}</span> <span class="mkdots on">${markGlyphs(q.id)}</span></div><div class="gs-s">${MARKS[q.id] && MARKS[q.id].n ? `<b>备注</b> ${esc(clip(MARKS[q.id].n, 60))} · ` : ''}${stemHtml(q)}</div>`,
         open: () => openQuestion(q.id) });
     }
     for (const k of K) out.push({ g: 'kp', t: norm(k.n), b: norm(k.s),
@@ -51,6 +53,7 @@
     }
     return s + (e.t === words.join(' ') ? 50 : 0);
   }
+  document.addEventListener('marks', () => { IDX = null; });  // marks and notes are part of the index
   const PER = 5, MORE = 40;
   const UI = { sel: 0, items: [], open: new Set() };
   const box = document.createElement('div');

@@ -255,11 +255,6 @@ table.t th { font-weight: 600; color: var(--muted); font-size: 12px; position: s
 .q-ans .lbl { font-weight: 600; color: rgb(var(--topic)); white-space: nowrap; }
 .reveal-btn { display: block; margin: 20px 0; padding: 9px 18px; font-size: 14px; border-style: dashed; }
 .kpd .reveal-btn { width: 100%; padding: 14px; color: var(--muted); }
-.star { border: none; background: none; padding: 0 2px; color: var(--line); font-size: 15px; line-height: 1; }
-.star:hover { color: var(--muted); background: none; }
-.star.on { color: #e0a100; }
-.qnav .star { font-size: 13px; border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; color: var(--muted); }
-.qnav .star.on { color: #c68a00; border-color: #e0a100; }
 /* questions page list: compact rows (label, type, 2-line stem, main topic); off-screen rows skip layout */
 .qyr { position: sticky; top: 0; z-index: 1; background: var(--hover); font-weight: 600; padding: 5px 12px; border-bottom: 1px solid var(--line); }
 .qrow { padding: 7px 12px 8px; border-bottom: 1px solid var(--line); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 70px; }
@@ -273,8 +268,6 @@ table.t th { font-weight: 600; color: var(--muted); font-size: 12px; position: s
 body.selftest .qrow .s { display: none; }
 .qrow .s { font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* question reading column (reuses the knowledge-point page's .kpd layout) */
-.kpd .kpd-top .star { font-size: 13px; border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; color: var(--muted); }
-.kpd .kpd-top .star.on { color: #c68a00; border-color: #e0a100; }
 .kpd .q-stem { font-size: 16px; line-height: 1.95; }
 .kpd .q-ans { margin-top: 18px; }
 .q-opts { display: grid; grid-template-columns: 1fr; gap: 6px 28px; margin: 12px 0 4px; font-size: 15px; line-height: 1.8; }
@@ -553,3 +546,28 @@ button.primary { background: var(--accent); color: var(--panel); border-color: v
 .tr-brend { margin: 14px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--k-met-bg); font-size: 14px; }
 .tr-next { font-size: 13px; color: var(--muted); }
 #tList .ctl label { white-space: nowrap; }
+
+/* manual marks (app.js): glyphs in rows, a button in headers, a small panel with kinds and a note */
+.mkdots { flex: none; display: inline-flex; gap: 1px; min-width: 14px; font-size: 13px; line-height: 1; color: var(--line); cursor: pointer; padding: 0 2px; }
+.mkdots:hover { color: var(--muted); }
+.mkdots i, .mkbtn i { font-style: normal; font-weight: 600; }
+.mk-star { color: #d99a00; } .mk-wrong { color: var(--k-thm); } .mk-stuck { color: var(--k-for); } .mk-again { color: var(--k-def); } .mk-note { color: var(--muted); }
+button.mkbtn { font-size: 13px; border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; color: var(--muted); background: var(--panel); }
+.mkbtn i { margin-right: 1px; }
+button.mkbtn.on { border-color: var(--accent); color: var(--ink); background: var(--panel); }
+#mk { position: fixed; z-index: 70; width: 340px; padding: 10px 12px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .22); outline: none; }
+#mk[hidden] { display: none; }
+.mk-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.mk-h .icon { margin-left: auto; }
+.mk-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.mk-k { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 0 5px; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); }
+.mk-k i { font-style: normal; font-size: 16px; font-weight: 700; }
+.mk-k.on { background: var(--hover); border-color: currentColor; }
+.mk-k.on.mk-star { color: #c68a00; } .mk-k.on.mk-wrong { color: var(--k-thm); } .mk-k.on.mk-stuck { color: var(--k-for); } .mk-k.on.mk-again { color: var(--k-def); }
+#mkn { width: 100%; box-sizing: border-box; margin: 8px 0 4px; padding: 6px 8px; font: inherit; font-size: 13.5px; line-height: 1.6; resize: vertical;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.mk-f a { cursor: pointer; }
+.mk-notebox { margin: 6px 0 12px; padding: 7px 12px; border-left: 3px solid #d99a00; background: var(--hover); border-radius: 0 6px 6px 0; font-size: 14px; line-height: 1.75; }
+.mk-notebox .lbl { font-weight: 600; font-size: 12px; color: #c68a00; margin-right: 8px; }
+.dt-qi .mkdots { margin-left: 4px; }

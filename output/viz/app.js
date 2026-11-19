@@ -446,6 +446,7 @@ function openQuestion(id, focusBlock, ids) {
       <span style="flex:1"></span><button class="small" data-qopen="${id}" title="在真题页中打开">在真题页打开</button>${starBtn(id, ' 标记')}${x.selftest}
       <button class="close" title="关闭（Esc）">×</button></div>
     <h2>${q.y} 年 第 ${esc(q.lb)} 题 ${x.badges}</h2>
+    <div class="mk-noteslot" data-note="${id}">${markNote(id)}</div>
     ${x.stem}${x.reveal}
     <div class="q-reveal" ${SELFTEST ? 'hidden' : ''}>${x.ans}${x.methods}
     ${x.think ? `<details class="q-think"><summary>思路 <span class="muted small">${x.nThink} 个决策点 · 突破口 · 易错</span></summary>${x.think}</details>` : ''}
@@ -504,8 +505,8 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape') closeModal();
   else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.target.closest?.('input, select, textarea')) { e.preventDefault(); stepQuestion(e.key === 'ArrowLeft' ? -1 : 1); }
 });
-// ★ toggles never open the row they sit in
-document.addEventListener('click', e => { const b = e.target.closest('[data-star]'); if (b) { e.stopPropagation(); toggleMark(b.dataset.star); } }, true);
+// mark buttons open the mark panel and never open the row they sit in
+document.addEventListener('click', e => { const b = e.target.closest('[data-mark]'); if (b) { e.stopPropagation(); e.preventDefault(); markPanel(b.dataset.mark, b); } }, true);
 // copy a statement (LaTeX source)
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-copy]');
@@ -1368,28 +1369,116 @@ $('#v-blind').addEventListener('change', e => {
 });
 
 /* ---------- questions ---------- */
-// per-viewer study marks (this browser only): ★ marked questions, questions already opened
+// per-viewer study state (this browser only): questions already opened, and manual marks
 const store = {
   get(k) { try { return new Set(JSON.parse(localStorage.getItem('math2viz.' + k) || '[]')); } catch (e) { return new Set(); } },
   put(k, set) { try { localStorage.setItem('math2viz.' + k, JSON.stringify([...set])); } catch (e) { /* storage unavailable */ } },
 };
-const MARK = store.get('marks'), SEEN = store.get('seen');
+const SEEN = store.get('seen');
+// manual marks: each question may carry several kinds and a note. The old ★ set (math2viz.marks) becomes 重点.
+const MARK_KINDS = [['star', '★', '重点'], ['wrong', '✗', '错题'], ['stuck', '？', '不会'], ['again', '↻', '再看']];
+let MARKS = null;  // qid -> {k: [kind ids], n: note, t: last change}
+try { MARKS = JSON.parse(localStorage.getItem('math2viz.marks2') || 'null'); } catch (e) { /* none */ }
+if (!MARKS) MARKS = Object.fromEntries([...store.get('marks')].map(id => [id, { k: ['star'], n: '', t: Date.now() }]));
+const MARK = { has: id => !!MARKS[id] };
+const hasMark = (id, kind) => { const m = MARKS[id]; return !!m && (kind === 'any' || (kind === 'note' ? !!m.n : m.k.includes(kind))); };
+function saveMarks() { try { localStorage.setItem('math2viz.marks2', JSON.stringify(MARKS)); } catch (e) { /* storage unavailable */ } }
+// the glyphs of a question's marks; empty when unmarked
+const markGlyphs = id => { const m = MARKS[id]; return m ? MARK_KINDS.filter(([k]) => m.k.includes(k)).map(([k, g, n]) => `<i class="mk-${k}" title="${n}">${g}</i>`).join('') + (m.n ? '<i class="mk-note" title="有备注">✎</i>' : '') : ''; };
+// in a list row: the glyphs (or a faint ☆), click to edit; in a header: a button
+const starBtn = (id, label = '') => label
+  ? `<button class="mkbtn${MARKS[id] ? ' on' : ''}" data-mark="${id}" title="标记这道题、写备注（M）">${markGlyphs(id) || '☆'}${label}</button>`
+  : `<span class="mkdots${MARKS[id] ? ' on' : ''}" data-mark="${id}" title="标记">${markGlyphs(id) || '☆'}</span>`;
+const markNote = id => MARKS[id] && MARKS[id].n ? `<div class="mk-notebox"><span class="lbl">我的备注</span>${texHtml(MARKS[id].n)}</div>` : '';
+// after a change: refresh every mark button of the question in place, and let the pages react
+function markChanged(id) {
+  $$(`[data-mark="${id}"]`).forEach(b => {
+    b.classList.toggle('on', !!MARKS[id]);
+    b.innerHTML = (markGlyphs(id) || '☆') + (b.classList.contains('mkbtn') ? ' 标记' : '');
+  });
+  qCount();
+  document.dispatchEvent(new CustomEvent('marks', { detail: id }));
+}
+function storeMark(id, m) {
+  m.t = Date.now();
+  if (m.k.length || m.n) MARKS[id] = m; else Reflect.deleteProperty(MARKS, id);
+  saveMarks(); markChanged(id);
+}
+function setMark(id, kind, on) {
+  const m = MARKS[id] || { k: [], n: '' };
+  m.k = on ? [...new Set([...m.k, kind])] : m.k.filter(k => k !== kind);
+  storeMark(id, m);
+}
+function setNote(id, text) {
+  const m = MARKS[id] || { k: [], n: '' };
+  m.n = text.trim();
+  storeMark(id, m);
+}
+// the mark panel: a small popover under the button (or centred), 1–4 toggle kinds, a note, Esc closes
+const mkBox = document.createElement('div');
+mkBox.id = 'mk'; mkBox.hidden = true; mkBox.tabIndex = -1;
+document.body.appendChild(mkBox);
+function markPanel(id, anchor) {
+  if (!qById[id]) return;
+  if (!mkBox.hidden && mkBox.dataset.id === id) return closeMarkPanel();
+  closeMarkPanel();
+  const q = qById[id], m = MARKS[id] || { k: [], n: '' };
+  mkBox.dataset.id = id;
+  mkBox.innerHTML = `<div class="mk-h"><b>${q.y} 年第 ${esc(q.lb)} 题</b><span class="muted small">只保存在本机</span><button class="icon" data-mkclose title="关闭（Esc）">×</button></div>
+    <div class="mk-kinds">${MARK_KINDS.map(([k, g, n], i) => `<button class="mk-k mk-${k}${m.k.includes(k) ? ' on' : ''}" data-mk="${k}" title="${n}（${i + 1}）"><i>${g}</i>${n}</button>`).join('')}</div>
+    <textarea id="mkn" rows="3" placeholder="备注：卡在哪一步、易错点、要回看的原因……">${esc(m.n)}</textarea>
+    <div class="mk-f muted small">1–4 切换标记 · 备注自动保存 · Esc 关闭${MARKS[id] ? ' · <a data-mkclear>清除这道题的标记</a>' : ''}</div>`;
+  mkBox.hidden = false;
+  const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null, w = mkBox.offsetWidth, h = mkBox.offsetHeight;
+  const x = r && r.width ? Math.min(Math.max(8, r.left), innerWidth - w - 8) : (innerWidth - w) / 2;
+  const y = r && r.width ? (r.bottom + h + 8 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - h - 6)) : innerHeight * 0.25;
+  Object.assign(mkBox.style, { left: x + 'px', top: y + 'px' });
+  mkBox.focus();
+}
+function closeMarkPanel() {
+  if (mkBox.hidden) return;
+  clearTimeout(mkBox.t);
+  const n = $('#mkn', mkBox), id = mkBox.dataset.id;
+  if (n && (MARKS[id] ? MARKS[id].n : '') !== n.value.trim()) setNote(id, n.value);
+  mkBox.hidden = true;
+}
+mkBox.addEventListener('click', e => {
+  const id = mkBox.dataset.id;
+  const k = e.target.closest('[data-mk]');
+  if (k) { const on = !hasMark(id, k.dataset.mk); setMark(id, k.dataset.mk, on); k.classList.toggle('on', on); return; }
+  if (e.target.closest('[data-mkclose]')) return closeMarkPanel();
+  if (e.target.closest('[data-mkclear]')) { mkBox.hidden = true; storeMark(id, { k: [], n: '' }); }
+});
+mkBox.addEventListener('input', e => { if (e.target.id === 'mkn') { clearTimeout(mkBox.t); mkBox.t = setTimeout(() => setNote(mkBox.dataset.id, e.target.value), 400); } });
+mkBox.addEventListener('keydown', e => {
+  e.stopPropagation();  // typing a note must not drive the page
+  if (e.key === 'Escape') { e.preventDefault(); closeMarkPanel(); }
+  else if (/^[1-4]$/.test(e.key) && e.target.id !== 'mkn') { e.preventDefault(); const b = $$('[data-mk]', mkBox)[+e.key - 1]; if (b) b.click(); }
+});
+document.addEventListener('mousedown', e => { if (!mkBox.hidden && !mkBox.contains(e.target) && !e.target.closest('[data-mark]')) closeMarkPanel(); });
+// M on a page showing one question (or the pop-up) opens its mark panel
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== 'm' || !mkBox.hidden) return;
+  if (e.target.closest && e.target.closest('input, select, textarea, [contenteditable]')) return;
+  const id = !$('#modal').hidden ? $('#modal').dataset.cur : VIEW === 'questions' ? QV.cur : VIEW === 'train' && typeof TR !== 'undefined' ? TR.cur : null;
+  if (!id) return;
+  e.preventDefault(); e.stopPropagation();
+  markPanel(id, !$('#modal').hidden ? $(`#modal [data-mark="${id}"]`) : $(`.view.on .kpd-top [data-mark="${id}"]`));
+}, true);
 let SELFTEST = false;
 try { SELFTEST = localStorage.getItem('math2viz.selftest') === '1'; } catch (e) { /* default */ }
 document.body.classList.toggle('selftest', SELFTEST);
-function toggleMark(id) {
-  if (MARK.has(id)) MARK.delete(id); else MARK.add(id);
-  store.put('marks', MARK);
-  $$(`[data-star="${id}"]`).forEach(b => b.classList.toggle('on', MARK.has(id)));
-  qCount();
-  if (QV.marked && VIEW === 'questions') renderQuestions();
-}
-const QV = { q: '', sub: '', sort: 'desc', marked: false, unseen: false, list: [], cur: null, tab: 'steps', nolist: false };
+const QV = { q: '', sub: '', sort: 'desc', marked: '', unseen: false, list: [], cur: null, tab: 'steps', nolist: false };
 try { QV.tab = localStorage.getItem('math2viz.qTab') || 'steps'; QV.nolist = localStorage.getItem('math2viz.qNoList') === '1'; } catch (e) { /* defaults */ }
 function qCount() {
   const n = $('#qn');
   if (n) n.textContent = `${QV.list.length} 题 · 已看 ${QV.list.filter(id => SEEN.has(id)).length} · 标记 ${QV.list.filter(id => MARK.has(id)).length}`;
 }
+// a filtered list must drop a question that loses its mark; a note shown on the page follows its edits
+document.addEventListener('marks', e => {
+  if (QV.marked && VIEW === 'questions') renderQuestions();
+  $$(`.mk-noteslot[data-note="${e.detail}"]`).forEach(x => { x.innerHTML = markNote(e.detail); });
+});
 const stemPreview = q => clip(q.stem.replace(STEM_NO, '').split(/\n\s*\(A\)/)[0].replace(/\$\$([\s\S]*?)\$\$/g, (m, f) => `$${f.trim()}$`).replace(/\s*\n\s*/g, ' '), 170);
 // the list shows ~2000 preview formulas: render each stem once to an HTML string (KaTeX renderToString, cached) instead of
 // letting auto-render walk the whole table on every visit — noticeably slow in the desktop app's WebKitGTK
@@ -1404,7 +1493,6 @@ function stemHtml(q) {
   }
   return h;
 }
-const starBtn = (id, label = '') => `<button class="star${MARK.has(id) ? ' on' : ''}" data-star="${id}" title="标记这道题（只保存在本浏览器）">★${label}</button>`;
 // questions page: filterable list on the left, the selected question in a centred reading column on the right
 function renderQuestions() {
   const el = $('#qList');
@@ -1413,14 +1501,15 @@ function renderQuestions() {
     el.innerHTML = `<div class="ctl"><input type="search" id="qq" placeholder="搜索题干、考点、年份、题号…">
       <select id="qsub"><option value="">高数＋线代</option><option value="GS">高数</option><option value="LA">线代</option></select>
       <select id="qsort"><option value="desc">新 → 旧</option><option value="asc">旧 → 新</option></select>
-      <label class="small"><input type="checkbox" id="qmark">只看标记</label><label class="small"><input type="checkbox" id="qunseen">只看未看过</label></div>
+      <select id="qmark" title="按自己的标记筛选"><option value="">全部题目</option><option value="any">有标记的</option>${MARK_KINDS.map(([k, g, n]) => `<option value="${k}">${g} ${n}</option>`).join('')}<option value="note">✎ 有备注</option></select>
+      <label class="small"><input type="checkbox" id="qunseen">只看未看过</label></div>
       <div class="lst"><div id="qn" class="muted small" style="padding:6px 12px"></div><div id="qrows"></div></div>`;
-    const upd = () => { QV.q = $('#qq').value.trim(); QV.sub = $('#qsub').value; QV.sort = $('#qsort').value; QV.marked = $('#qmark').checked; QV.unseen = $('#qunseen').checked; renderQuestions(); };
+    const upd = () => { QV.q = $('#qq').value.trim(); QV.sub = $('#qsub').value; QV.sort = $('#qsort').value; QV.marked = $('#qmark').value; QV.unseen = $('#qunseen').checked; renderQuestions(); };
     ['#qq', '#qsub', '#qsort', '#qmark', '#qunseen'].forEach(x => $(x).addEventListener('input', upd));
   }
   const words = QV.q.toLowerCase().split(/\s+/).filter(Boolean);
   const tname = t => (t.kp != null ? K[t.kp].n : D.cards[t.c].ti);
-  const qs = F.filter(q => (!QV.sub || q.sub === QV.sub) && (!QV.marked || MARK.has(q.id)) && (!QV.unseen || !SEEN.has(q.id)) &&
+  const qs = F.filter(q => (!QV.sub || q.sub === QV.sub) && (!QV.marked || hasMark(q.id, QV.marked)) && (!QV.unseen || !SEEN.has(q.id)) &&
       (!words.length || words.every(w => (q.stem + ' ' + q.to.map(tname).join(' ') + ' ' + q.y + ' ' + q.lb).toLowerCase().includes(w))))
     .sort((a, b) => (QV.sort === 'asc' ? a.y - b.y : b.y - a.y) || a.id.localeCompare(b.id, 'en', { numeric: true }));
   QV.list = qs.map(q => q.id);
@@ -1479,6 +1568,7 @@ function renderQDetail() {
       ${starBtn(q.id, ' 标记')}${x.selftest}
       ${pos >= 0 ? `<span class="kp-nav"><button class="icon" data-qstep="-1" ${pos > 0 ? '' : 'disabled'} title="上一题（↑ / ←）">↑</button><span class="muted small">${pos + 1} / ${QV.list.length}</span><button class="icon" data-qstep="1" ${pos < QV.list.length - 1 ? '' : 'disabled'} title="下一题（↓ / →）">↓</button></span>` : ''}</div>
     <h1 class="kp-title">${q.y} 年 第 ${esc(q.lb)} 题 ${x.badges}</h1>
+    <div class="mk-noteslot" data-note="${q.id}">${markNote(q.id)}</div>
     ${x.stem}${x.reveal}
     <div class="q-reveal" ${SELFTEST ? 'hidden' : ''}>${x.ans}${x.methods}
       <nav class="kp-tabs">${tabs.map(([t, l, n], i) => `<button data-qtab="${t}" class="${t === tab ? 'cur' : ''}" title="${l}（${i + 1}）">${l}${n !== '' ? ` <span class="n">${n}</span>` : ''}</button>`).join('')}</nav>

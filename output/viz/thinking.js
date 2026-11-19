@@ -122,7 +122,8 @@ function trainPool() {
   const tree = curTree();
   if (tree && TR.sort === 'tree') { TR.seq = treeSeq(tree); return TR.seq.map(x => qById[x.id]); }
   TR.seq = null;
-  const qs = F.filter(q => q.th && q.th.d.length && (tree ? inTree(q, tree) : !TR.sub || q.sub === TR.sub));
+  const mk = TR.sub.startsWith('mark:') ? TR.sub.slice(5) : null;
+  const qs = F.filter(q => q.th && q.th.d.length && (tree ? inTree(q, tree) : mk ? hasMark(q.id, mk) : !TR.sub || q.sub === TR.sub));
   const rank = { '': 0, bad: 1, ok: 2 };
   return qs.sort((a, b) => TR.sort === 'todo' ? rank[trState(a.id)] - rank[trState(b.id)] || b.y - a.y
     : TR.sort === 'wrong' ? (trState(b.id) === 'bad') - (trState(a.id) === 'bad') || b.y - a.y
@@ -138,6 +139,7 @@ function renderTrainList() {
   if (!el.dataset.init) {
     el.dataset.init = 1;
     el.innerHTML = `<div class="ctl"><select id="tsub"><option value="">高数＋线代</option><option value="GS">高数</option><option value="LA">线代</option>
+      <optgroup label="我的标记"><option value="mark:any">有标记的题</option>${MARK_KINDS.map(([k, g, n]) => `<option value="mark:${k}">${g} ${n}</option>`).join('')}<option value="mark:note">✎ 有备注</option></optgroup>
       ${TREES.length ? `<optgroup label="按题型（决策树）">${TREES.map(t => `<option value="tree:${t.id}">${esc(t.n)}</option>`).join('')}</optgroup>` : ''}</select>
       <select id="tsort"><option value="tree">按决策树的顺序</option><option value="new">新 → 旧</option><option value="todo">先练没做过的</option><option value="wrong">先练做错的</option></select>
       <button class="small" id="trand" title="随机一道（R）">随机一题</button>
@@ -167,7 +169,7 @@ function renderTrainList() {
   $('#tn').innerHTML = `${qs.length} 题 · 已练 ${pr.done}${pr.dn ? ` · 决策选对 ${pr.dr}/${pr.dn}` : ''} ${progBar(pr)}`;
   const row = q => {
     const s = trState(q.id);
-    return `<div class="qrow${q.id === TR.cur ? ' cur' : ''}" data-tsel="${q.id}"><div class="h"><b>${q.y}·${esc(q.lb)}</b><span class="badge muted">${TYPE[q.ty]}</span>
+    return `<div class="qrow${q.id === TR.cur ? ' cur' : ''}" data-tsel="${q.id}"><div class="h">${starBtn(q.id)}<b>${q.y}·${esc(q.lb)}</b><span class="badge muted">${TYPE[q.ty]}</span>
       <span class="muted small">${q.th.d.length} 个决策</span>${s ? `<span class="tr-${s}" title="${s === 'ok' ? '全部选对' : '有选错的'}">${s === 'ok' ? '✓' : '✗'}</span>` : ''}</div>
       <div class="stem tex">${stemHtml(q)}</div></div>`;
   };
@@ -240,7 +242,7 @@ function renderTrainMain() {
   el.innerHTML = `<div class="kpd train">
     <div class="kpd-top"><button class="icon" data-tlist title="收起或展开左侧列表（L）">${TR.nolist ? '☰ 列表' : '⇤ 收起列表'}</button>
       <span class="crumb muted small">思路训练 · ${q.sub === 'LA' ? '线性代数' : '高等数学'} · ${TYPE[q.ty]}题</span>
-      <button class="small" data-qopen="${q.id}" title="在真题页打开">真题页</button>
+      <button class="small" data-qopen="${q.id}" title="在真题页打开">真题页</button>${starBtn(q.id, ' 标记')}
       ${pos >= 0 ? `<span class="kp-nav"><button class="icon" data-tstep="-1" ${pos > 0 ? '' : 'disabled'} title="上一题（K）">↑</button><span class="muted small">${pos + 1} / ${TR.list.length}</span><button class="icon" data-tstep="1" ${ni >= 0 ? '' : 'disabled'} title="下一题（J）">↓</button></span>` : ''}</div>
     <div class="th-col">
       ${bar}
@@ -252,6 +254,7 @@ function renderTrainMain() {
       ${!answered && cur === 0 && !TRAIN[q.id] ? '<p class="th-note">先自己想下一步，再按 1–4 选择。</p>' : ''}
       ${finished ? `<div class="th-end">
         <div class="th-score"><b>${right}</b> / ${n}<span>${right === n ? '和参考解答的思路一致' : '选了别的做法不一定错，看理由里说它卡在哪'}</span></div>
+        <div class="mk-noteslot" data-note="${q.id}">${markNote(q.id)}</div>
         ${tree ? branchBox(sx, tree, true) : ''}
         ${breakHtml(th)}${stagesHtml(th)}${trapsHtml(th, false)}
         ${!tree && qTrees(q).length ? `<p class="th-note">${treeLinks(q)}</p>` : ''}
@@ -344,6 +347,7 @@ document.addEventListener('click', e => {
   if (tid) trainTree(tid, qid); else go('train', qid);
 });
 $('#v-train').classList.toggle('nolist', TR.nolist);
+document.addEventListener('marks', () => { if (VIEW === 'train' && TR.sub.startsWith('mark:')) renderTrainList(); });
 addEventListener('keydown', e => {
   if (VIEW !== 'train' || e.ctrlKey || e.metaKey || e.altKey || !$('#modal').hidden) return;
   if (e.target.closest && e.target.closest('input, select, textarea, [contenteditable]')) return;

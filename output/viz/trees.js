@@ -37,7 +37,7 @@ function nodesHtml(t, nodes, path) {
         ${qs.length ? `<span class="dt-n${open ? ' on' : ''}">${qs.length} 题 ${open ? '▴' : '▾'}</span>${prText(pr)}` : ''}</div>
       ${x.no ? `<div class="dt-no">${tx(x.no)}</div>` : ''}
       ${open ? `<div class="dt-qs">${qs.map(q => `<div class="dt-qi${q.id === TV.hl ? ' hl' : ''}" data-q="${q.id}"><span class="dt-qh">${q.y}·${esc(q.lb)}</span><span class="stem">${stemHtml(q)}</span>
-        ${trMark(q.id)}${q.th ? `<a class="dt-tr" data-train="${t.id}|${q.id}" title="按这棵树的顺序，从这道题开始练">练 ›</a>` : ''}</div>`).join('')}</div>` : ''}
+        ${starBtn(q.id)}${trMark(q.id)}${q.th ? `<a class="dt-tr" data-train="${t.id}|${q.id}" title="按这棵树的顺序，从这道题开始练">练 ›</a>` : ''}</div>`).join('')}</div>` : ''}
       ${x.s.length ? `<div class="dt-sub">${nodesHtml(t, x.s, p)}</div>` : ''}</div>`;
   }).join('');
 }
