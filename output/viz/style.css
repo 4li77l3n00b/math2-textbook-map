@@ -571,3 +571,44 @@ button.mkbtn.on { border-color: var(--accent); color: var(--ink); background: va
 .mk-notebox { margin: 6px 0 12px; padding: 7px 12px; border-left: 3px solid #d99a00; background: var(--hover); border-radius: 0 6px 6px 0; font-size: 14px; line-height: 1.75; }
 .mk-notebox .lbl { font-weight: 600; font-size: 12px; color: #c68a00; margin-right: 8px; }
 .dt-qi .mkdots { margin-left: 4px; }
+
+/* 走树快练 (trees.js): the stem in a card, then the walk as a trail — answered levels one line each, the open level
+   with its options, the leaf with the method */
+.wk-prog { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; margin: 6px 0 8px; }
+.wk-prog i { display: block; height: 100%; background: var(--accent); transition: width .25s; }
+.wk-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+.wk-meta b { color: var(--ink); font-weight: 600; }
+.wk-all { margin-left: auto; }
+.wk-stem { border: 1px solid var(--line); border-radius: 12px; padding: 12px 20px 14px; margin: 0 0 22px; box-shadow: 0 1px 3px rgba(0, 0, 0, .05); }
+.wk-stem .th-qh { margin: 0 0 4px; }
+.wk-stem .q-stem { font-size: 16.5px; line-height: 1.95; }
+.wk-stem .q-opts { margin: 8px 0 0; gap: 2px 28px; }
+.wk-stem .q-opts .opt { background: none; padding: 2px 0; }  /* the question's own choices are not what is clicked here */
+.wk-trail { padding-left: 36px; }
+.wk-node { position: relative; padding-bottom: 16px; }
+.wk-node:not(:last-child)::before { content: ''; position: absolute; left: -27px; top: 24px; bottom: -2px; width: 2px; background: var(--line); }
+.wk-dot { position: absolute; left: -36px; top: 1px; width: 20px; height: 20px; line-height: 20px; border-radius: 50%; text-align: center; font-size: 11px; font-weight: 700;
+  background: var(--hover); color: var(--muted); }
+.wk-dot.ok { background: var(--k-met-bg); color: var(--k-met); }
+.wk-dot.bad { background: var(--k-thm-bg); color: var(--k-thm); }
+.wk-dot.cur { background: var(--accent); color: var(--panel); }
+.wk-q { font-size: 13px; color: var(--muted); line-height: 22px; }
+.wk-a { font-size: 15px; line-height: 1.75; }
+.wk-miss { font-size: 13px; line-height: 1.7; color: var(--k-thm); }
+.wk-miss s { text-decoration-color: color-mix(in srgb, var(--k-thm) 55%, transparent); }
+.wk-also { font-size: 13px; line-height: 1.7; color: var(--muted); }
+.wk-node.cur .th-ask { margin: 0 0 10px; line-height: 22px; }
+.wk-node.cur .th-opt { padding: 8px 14px; }
+.wk-leaf { margin: 4px 0 2px; padding: 10px 16px 11px; border-radius: 10px; background: var(--k-met-bg); }
+.wk-leaf.bad { background: var(--k-thm-bg); }
+.wk-ms .mtag { font-size: 13.5px; line-height: 22px; padding: 0 10px; border-radius: 11px; }
+.wk-no { font-size: 14px; line-height: 1.75; margin-top: 5px; }
+.wk-cue { font-size: 13.5px; color: var(--muted); line-height: 1.75; margin-top: 4px; }
+.wk-cue b { font-weight: 600; font-size: 12px; margin-right: 8px; color: var(--ink); }
+.wk-more { margin-left: auto; display: inline-flex; gap: 6px; }
+.wk-done { text-align: center; margin: 34px 0 22px; }
+.wk-big { font-size: 46px; font-weight: 700; line-height: 1.2; }
+.wk-big small { font-size: 20px; font-weight: 400; color: var(--muted); }
+.wk-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px 12px; margin: 0 0 16px; }
+.wk .th-go { margin: 14px 0 0; }
+.wk-done + .th-go, .wk-card + .th-go { justify-content: center; }

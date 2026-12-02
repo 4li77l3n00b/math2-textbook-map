@@ -1460,7 +1460,8 @@ document.addEventListener('mousedown', e => { if (!mkBox.hidden && !mkBox.contai
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== 'm' || !mkBox.hidden) return;
   if (e.target.closest && e.target.closest('input, select, textarea, [contenteditable]')) return;
-  const id = !$('#modal').hidden ? $('#modal').dataset.cur : VIEW === 'questions' ? QV.cur : VIEW === 'train' && typeof TR !== 'undefined' ? TR.cur : null;
+  const id = !$('#modal').hidden ? $('#modal').dataset.cur : VIEW === 'questions' ? QV.cur : VIEW === 'train' && typeof TR !== 'undefined' ? TR.cur
+    : VIEW === 'trees' && typeof WK !== 'undefined' && WK.on ? WK.ids[WK.i] : null;
   if (!id) return;
   e.preventDefault(); e.stopPropagation();
   markPanel(id, !$('#modal').hidden ? $(`#modal [data-mark="${id}"]`) : $(`.view.on .kpd-top [data-mark="${id}"]`));

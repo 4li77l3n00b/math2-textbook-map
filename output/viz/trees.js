@@ -45,7 +45,8 @@ function renderTreeMain() {
   const el = $('#trMain');
   const t = TREES.find(x => x.id === TV.cur);
   if (!t) { el.innerHTML = '<p class="muted" style="text-align:center;margin-top:60px">从左侧选一类题。</p>'; return; }
-  const qs = treeQs(t), pos = TREES.indexOf(t), pr = treeProgress(t);
+  if (WK.on && WK.tid === t.id) return renderWalk();
+  const qs = treeQs(t), pos = TREES.indexOf(t), pr = treeProgress(t), ws = walkStats(t);
   const resume = pr.done && pr.done < pr.n;
   el.innerHTML = `<div class="kpd dtree">
     <div class="kpd-top"><button class="icon" data-dtlist title="收起或展开左侧列表（L）">${TV.nolist ? '☰ 列表' : '⇤ 收起列表'}</button>
@@ -54,11 +55,14 @@ function renderTreeMain() {
     <div class="th-col">
       <h1 class="kp-title">${esc(t.n)} <span class="muted small">${qs.length} 题</span></h1>
       ${t.ab ? `<p class="dt-ab">${tx(t.ab)}</p>` : ''}
-      ${qs.some(q => q.th) ? `<div class="dt-go"><button class="primary" data-dttrain="${t.id}" title="按树的顺序${resume ? '，从第一道没练过的题' : ''}开始">${resume ? '继续练' : pr.done ? '再练一遍' : '按树的顺序练'} →</button>
+      ${ws.n ? `<div class="dt-go"><button class="primary" data-dtwalk="${t.id}" title="只看题干，按这棵树一层层选到方法；整类题打乱顺序，没走对的先出">走树快练 →</button>
+        ${ws.done ? `<span class="muted small">已走 ${ws.done} / ${ws.n}，走对 ${ws.ok}</span>${progBar(ws)}` : '<span class="muted small">只看题干，判断它该走树上的哪一支，十几秒一题</span>'}</div>` : ''}
+      ${qs.some(q => q.th) ? `<div class="dt-go"><button data-dttrain="${t.id}" title="按树的顺序${resume ? '，从第一道没练过的题' : ''}开始，逐个决策点细练">${resume ? '继续细练' : pr.done ? '再细练一遍' : '逐题细练'} →</button>
         ${resume ? `<button class="small" data-dttrain0="${t.id}">从头练</button>` : ''}
         ${pr.done ? `<span class="muted small">已练 ${pr.done} / ${pr.n}，全对 ${pr.ok}${pr.dn ? `，决策选对 ${Math.round(pr.dr / pr.dn * 100)}%` : ''}</span>${progBar(pr)}` : '<span class="muted small">从第一个分支的第一道题开始，逐题往下练</span>'}</div>` : ''}
       ${t.r.length ? `<div class="dt-tree">${nodesHtml(t, t.r, 'r')}</div>` : '<p class="muted">这棵树还没写。</p>'}
       ${t.pit.length ? `<details class="th-fold" open><summary>常见误入 <span class="n">${t.pit.length}</span></summary><ul class="th-traps">${t.pit.map(p => `<li>${tx(p)}</li>`).join('')}</ul></details>` : ''}
+      ${ws.conf.length ? `<details class="th-fold" open><summary>我走树时常错的判断 <span class="n">${ws.conf.length}</span></summary><ul class="th-traps">${confHtml(t, ws, 5)}</ul></details>` : ''}
     </div></div>`;
   math(el);
   $$('#trList .qrow.cur').forEach(r => r.classList.remove('cur'));
@@ -67,6 +71,7 @@ function renderTreeMain() {
 }
 window.renderTrees = function (arg) {
   if (arg && TREES.some(t => t.id === arg) && arg !== TV.cur) { TV.cur = arg; TV.open.clear(); TV.hl = null; }
+  if (WK.on && WK.tid !== TV.cur) WK.on = false;  // another tree was opened: the round ends
   if (!TV.cur && TREES.length) TV.cur = TREES[0].id;
   renderTreeList();
   renderTreeMain();
@@ -88,8 +93,169 @@ function treeListToggle(show) {
   $('#v-trees').classList.toggle('nolist', TV.nolist);
   const b = $('#trMain [data-dtlist]'); if (b) b.textContent = TV.nolist ? '☰ 列表' : '⇤ 收起列表';
 }
+/* ---------- 走树快练 ---------- */
+// Walk the tree on one question after another: only the stem, then the tree's own questions level by level down to a
+// branch, where the method is shown — seconds per question, the whole kind in random order. An option is right when it
+// is, or leads to, a branch naming one of the question's key methods (several key methods: several right branches).
+const WK = { on: false, tid: null, ids: [], i: 0, acc: null, levels: [], leaf: null, miss: [], n: 0, ok: 0 };
+let WALK = {};  // 'tree|question' -> {ok: 1 | 0, t: time, m: [[right path, picked path]]}; this browser only
+try { WALK = JSON.parse(localStorage.getItem('math2viz.walk') || '{}'); } catch (e) { /* none */ }
+const saveWalk = () => { try { localStorage.setItem('math2viz.walk', JSON.stringify(WALK)); } catch (e) { /* storage unavailable */ } };
+const WK_NONE = '#none';  // path suffix of "none of these" below a branch that has a method of its own
+const wkTree = () => TREES.find(t => t.id === WK.tid);
+// every branch of a tree by path (the paths of nodesHtml and treeSeq), with what brLabel needs
+const WKI = new Map();
+function wkIndex(t) {
+  if (WKI.has(t.id)) return WKI.get(t.id);
+  const brs = new Map();
+  const walk = (nodes, path, crumbs, ask) => nodes.forEach((x, i) => {
+    const p = path + '.' + i;
+    if (x.q != null) return walk(x.b, p, crumbs, x.q);
+    brs.set(p, { p, x, w: x.w, m: x.m, no: x.no, crumbs, ask });
+    walk(x.s, p, [...crumbs, x.w], ask);
+  });
+  walk(t.r, 'r', [], '');
+  WKI.set(t.id, brs);
+  return brs;
+}
+// the question asked at the root or below a branch: its options, plus "none of these" when the branch has its own method
+function wkLevel(t, parent) {
+  const nodes = parent ? parent.x.s : t.r, qi = nodes.findIndex(x => x.q != null);
+  if (qi < 0) return null;
+  const base = `${parent ? parent.p : 'r'}.${qi}`;
+  return { ask: nodes[qi].q, opts: nodes[qi].b.map((x, i) => wkIndex(t).get(`${base}.${i}`)), parent, none: !!(parent && parent.m.length) };
+}
+const wkNone = lv => (lv.opts.every(o => /^(能|是|有)$/.test(o.w.trim())) && { 能: '不能', 是: '不是', 有: '没有' }[lv.opts[0].w.trim()]) || '都不是';
+const wkNames = lv => lv.opts.map(o => o.w).concat(lv.none ? [wkNone(lv)] : []);
+function wkLabel(t, p) {
+  const none = p.endsWith(WK_NONE), b = wkIndex(t).get(none ? p.slice(0, -WK_NONE.length) : p);
+  return !b ? '' : none ? `${brLabel(b)} › ${wkNone(wkLevel(t, b))}` : brLabel(b);
+}
+// the branches naming the question's key methods; a branch is dropped when another names all of its hits and more
+// (key methods 泰勒 + 定参数: the branch with both, not the branches with one of them)
+function wkAcc(t, q) {
+  const core = (q.me || []).filter(m => m[1]).map(m => m[0]);
+  const hits = [...wkIndex(t).values()].map(b => [b.p, b.m.filter(mi => core.includes(mi))]).filter(x => x[1].length);
+  return new Set(hits.filter(([, h]) => !hits.some(([, o]) => o.length > h.length && h.every(mi => o.includes(mi)))).map(x => x[0]));
+}
+const wkLeads = p => [...WK.acc].some(a => a === p || a.startsWith(p + '.'));
+const wkPool = t => F.filter(q => inTree(q, t) && wkAcc(t, q).size);
+// walked / walked right in the current filter, and the judgments most often missed: [[right path, picked path, times]]
+function walkStats(t) {
+  const ids = wkPool(t).map(q => q.id), conf = new Map();
+  let done = 0, ok = 0;
+  for (const id of ids) {
+    const r = WALK[`${t.id}|${id}`];
+    if (!r) continue;
+    done++; ok += r.ok;
+    for (const [a, b] of r.m || []) conf.set(a + '>' + b, (conf.get(a + '>' + b) || 0) + 1);
+  }
+  return { n: ids.length, done, ok, bad: done - ok, conf: [...conf].sort((a, b) => b[1] - a[1]).map(([k, n]) => [...k.split('>'), n]) };
+}
+const confHtml = (t, st, top) => st.conf.slice(0, top).map(([a, b, n]) => `<li>应走「${tx(wkLabel(t, a))}」，选成了「${tx(wkLabel(t, b))}」${n > 1 ? ` <span class="th-step">×${n}</span>` : ''}</li>`).join('');
+function wkStart() {
+  const t = wkTree(), q = qById[WK.ids[WK.i]];
+  WK.acc = wkAcc(t, q); WK.levels = [wkLevel(t, null)]; WK.leaf = null; WK.miss = []; WK.fresh = true;
+}
+// start a round on a tree: questions not yet walked right first, random within; only = 'wrong' for the missed ones
+window.walkTree = function (tid, only) {
+  const t = TREES.find(x => x.id === tid);
+  if (!t) return;
+  const rec = q => WALK[`${tid}|${q.id}`];
+  const qs = wkPool(t).filter(q => only !== 'wrong' || (rec(q) && !rec(q).ok));
+  if (!qs.length) return;
+  Object.assign(WK, { on: true, tid, i: 0, n: 0, ok: 0 });
+  WK.ids = shuffle(qs.map(q => q.id)).sort((a, b) => +!!(rec(qById[a]) || {}).ok - +!!(rec(qById[b]) || {}).ok);
+  wkStart();
+  if (TV.cur !== tid || VIEW !== 'trees') { TV.cur = tid; go('trees', tid); }
+  renderTrees();
+};
+function wkPick(k) {  // k: an option, or opts.length for "none of these"
+  const t = wkTree(), lv = WK.levels[WK.levels.length - 1];
+  if (WK.leaf || !lv || lv.pick != null || k < 0 || k >= lv.opts.length + lv.none) return;
+  const none = lv.opts.length, path = i => i === none ? lv.parent.p + WK_NONE : lv.opts[i].p;
+  lv.right = lv.opts.map((o, i) => (wkLeads(o.p) ? i : -1)).filter(i => i >= 0);
+  lv.ok = k === none ? !lv.right.length : lv.right.includes(k);
+  lv.pick = k;
+  lv.go = lv.ok ? k : lv.right.length ? lv.right[0] : none;  // a wrong pick is shown, then the walk goes on down the right branch
+  if (!lv.ok) WK.miss.push([path(lv.go), path(k)]);
+  const br = lv.go === none ? null : lv.opts[lv.go], next = br && wkLevel(t, br);
+  if (next) WK.levels.push(next);
+  else {
+    WK.leaf = br || lv.parent;
+    WK.n++; WK.ok += !WK.miss.length;
+    WALK[`${t.id}|${WK.ids[WK.i]}`] = { ok: +!WK.miss.length, t: Date.now(), m: WK.miss };
+    saveWalk();
+  }
+  renderWalk();
+}
+function wkNext() {
+  if (!WK.leaf) return;
+  WK.i++;
+  if (WK.i < WK.ids.length) wkStart(); else WK.leaf = null;
+  renderWalk();
+}
+function wkExit() { WK.on = false; renderTrees(); }
+function renderWalk() {
+  const el = $('#trMain'), t = wkTree(), q = qById[WK.ids[WK.i]], st = walkStats(t);
+  const pos = Math.min(WK.i + (WK.leaf ? 1 : 0), WK.ids.length);
+  const top = `<div class="kpd-top"><button class="icon" data-wexit title="回到决策树（Esc）">← 决策树</button>
+      <span class="crumb muted small">走树快练 · ${esc(t.n)}</span>${q ? starBtn(q.id, ' 标记') : ''}</div>`;
+  const meta = `<div class="wk-prog" title="这一轮的进度"><i style="width:${WK.ids.length ? pos / WK.ids.length * 100 : 0}%"></i></div>
+    <div class="wk-meta"><span>第 <b>${Math.min(WK.i + 1, WK.ids.length)}</b> / ${WK.ids.length} 题</span><span>这一轮走对 <b>${WK.ok}</b> / ${WK.n}</span>
+      <span class="wk-all">这一类已走对 ${st.ok} / ${st.n}${progBar(st)}</span></div>`;
+  if (!q) {  // the round is over
+    el.innerHTML = `<div class="kpd dtree wk">${top}<div class="th-col">${meta}
+      <div class="wk-done"><div class="wk-big">${WK.ok}<small> / ${WK.n}</small></div>
+        <div class="muted">这一轮走完了${WK.n ? `，走对 ${Math.round(WK.ok / WK.n * 100)}%` : ''}</div></div>
+      ${st.conf.length ? `<div class="wk-card"><div class="th-k">最常走错的判断</div><ul class="th-traps">${confHtml(t, st, 6)}</ul></div>` : ''}
+      <div class="th-go"><button class="primary" data-wagain>再来一轮</button>
+        ${st.bad ? `<button data-wagain="wrong">只重走走错的（${st.bad}）</button>` : ''}<button data-wexit>回到决策树</button></div></div></div>`;
+    math(el);
+    return;
+  }
+  // the walk as a trail: answered levels one line each, the open level with its options, the leaf with the method
+  const dot = (c, g) => `<span class="wk-dot ${c}">${g}</span>`;
+  const levels = WK.levels.map((lv, k) => {
+    const names = wkNames(lv);
+    if (lv.pick == null) return `<div class="wk-node cur">${dot('cur', k + 1)}<div class="th-ask">${tx(lv.ask)}</div>
+      <div class="th-opts">${names.map((w, i) => `<button class="th-opt" data-wpick="${i}"><span class="key">${i + 1}</span><span class="th-l">${tx(w)}</span></button>`).join('')}</div></div>`;
+    const also = lv.right.filter(i => i !== lv.go).map(i => names[i]);
+    return `<div class="wk-node ${lv.ok ? 'ok' : 'bad'}">${dot(lv.ok ? 'ok' : 'bad', lv.ok ? '✓' : '✗')}<div class="wk-q">${tx(lv.ask)}</div>
+      <div class="wk-a">${tx(names[lv.go])}</div>
+      ${lv.ok ? '' : `<div class="wk-miss">你选的是：<s>${tx(names[lv.pick])}</s></div>`}
+      ${also.length ? `<div class="wk-also">也可以走：${also.map(tx).join('；')}</div>` : ''}</div>`;
+  }).join('');
+  let end = '';
+  if (WK.leaf) {
+    const fb = WK.leaf, idx = wkIndex(t), miss = WK.miss.length;
+    const cues = (q.me || []).filter(m => m[1] && fb.m.includes(m[0]));
+    const others = [...new Set([...WK.acc].filter(p => p !== fb.p).map(p => brLabel(idx.get(p))))];
+    end = `<div class="wk-node leaf">${dot(miss ? 'bad' : 'ok', '◆')}<div class="wk-q">${miss ? `走错 ${miss} 步，这道题应该落到` : '走对了，落到'}</div>
+      <div class="wk-leaf${miss ? ' bad' : ''}">
+        <div class="wk-ms">${fb.m.map(mi => `<a class="mtag core" data-method="${D.methods[mi].id}" title="打开方法页">${esc(D.methods[mi].n)}</a>`).join('')}</div>
+        ${fb.no ? `<div class="wk-no">${tx(fb.no)}</div>` : ''}
+        ${cues.map(m => `<div class="wk-cue"><b>这道题的信号</b>${fmtStep(m[3])}</div>`).join('')}
+        ${others.length ? `<div class="wk-cue"><b>也对应</b>${others.map(tx).join('；')}</div>` : ''}</div>
+      <div class="th-go"><button class="primary" data-wnext>${WK.i < WK.ids.length - 1 ? '下一题 →' : '看这一轮的结果 →'}</button><span class="muted small">Enter</span>
+        <span class="wk-more">${q.th ? `<button class="small" data-train="${t.id}|${q.id}" title="在思路训练里逐个决策点练这道题">细练这道题</button>` : ''}<button class="small" data-q="${q.id}">完整解答</button></span></div></div>`;
+  }
+  el.innerHTML = `<div class="kpd dtree wk">${top}<div class="th-col">${meta}
+    <div class="wk-stem"><div class="th-qh">${q.y} 年 第 ${esc(q.lb)} 题 · ${TYPE[q.ty]}题</div>${stemBlock(q)}</div>
+    <div class="wk-trail">${levels}${end}</div>
+    ${WK.fresh && !WK.n ? '<p class="th-note">只看题干，按数字键选这道题在树上该走哪一支。选错会标出来，然后沿正确的分支继续。</p>' : ''}</div></div>`;
+  math(el);
+  if (WK.fresh) { WK.fresh = false; el.scrollTop = 0; }
+  else { const last = el.querySelector('.wk-node.leaf') || el.querySelector('.wk-node.cur'); if (last) last.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+}
+
 $('#trList').addEventListener('click', e => { const r = e.target.closest('[data-tsel]'); if (r) go('trees', r.dataset.tsel); });
 $('#trMain').addEventListener('click', e => {
+  const wp = e.target.closest('[data-wpick]'); if (wp) return wkPick(+wp.dataset.wpick);
+  if (e.target.closest('[data-wnext]')) return wkNext();
+  if (e.target.closest('[data-wexit]')) return wkExit();
+  const wa = e.target.closest('[data-wagain]'); if (wa) return walkTree(WK.tid, wa.dataset.wagain);
+  const dw = e.target.closest('[data-dtwalk]'); if (dw) return walkTree(dw.dataset.dtwalk);
   const tr = e.target.closest('[data-dttrain], [data-dttrain0]');
   if (tr) {
     const tid = tr.dataset.dttrain || tr.dataset.dttrain0;
@@ -108,6 +274,12 @@ addEventListener('keydown', e => {
   if (VIEW !== 'trees' || e.ctrlKey || e.metaKey || e.altKey || !$('#modal').hidden) return;
   if (e.target.closest && e.target.closest('input, select, textarea, [contenteditable]')) return;
   const k = e.key.toLowerCase();
+  if (WK.on) {  // a round: digits pick, Enter goes on, Esc leaves
+    if (/^[1-9]$/.test(e.key)) { e.preventDefault(); wkPick(+e.key - 1); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); wkNext(); }
+    else if (e.key === 'Escape') wkExit();
+    return;
+  }
   if (k === 'j' || e.key === 'ArrowDown') { e.preventDefault(); treeStep(1); }
   else if (k === 'k' || e.key === 'ArrowUp') { e.preventDefault(); treeStep(-1); }
   else if (k === 'l') treeListToggle(TV.nolist);
