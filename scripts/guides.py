@@ -14,7 +14,8 @@ A guide belongs to the decision tree of the same id (trees.txt) and covers its q
   # 变形 | 标题 | 说明                groups of questions by what the conclusion looks like:
                                       "## 长相 | 搭法", "q: 题号(问) …", "- 要点", "! 易错";
                                       "m: 方法id …" adds the kind's questions with one of these key methods that no
-                                      group lists by hand and no earlier rule took ("m: *" takes all that are left)
+                                      group lists by hand; a question several rules match goes to the rule matching
+                                      the fewest questions ("m: *" takes all that are left)
   # 例题 | 标题                       "## 题号 | 看点", then "N: 这一阶段在这道题里是什么" for every stage
   # 对比 | 标题                       "## 标题", "- 题号(问) | 说明", "= 区别"
   # 注 | 标题                         "- 要点"
@@ -110,14 +111,18 @@ def resolve(guides):
         groups = [v for s in g['secs'] if s['k'] == 'var' for v in s['items']]
         taken = {q[0] for v in groups for q in v['q']}
         members = sorted(dt.members(by_id[g['id']], lab), key=lambda q: (year(q), q)) if g['id'] in by_id else []
+        # a question several rules match goes to the most specific one: the rule matching the fewest questions of
+        # the kind (ties: the earlier group); "*" matches everything, so it comes last
+        core = {q: {m['id'] for m in lab[q] if m['role'] == 'core'} for q in members}
+        hit = lambda v, q: '*' in v['m'] or bool(core[q] & set(v['m']))
+        size = {id(v): sum(hit(v, q) for q in members) for v in groups if v['m']}
+        for q in members:
+            cand = [v for v in groups if v['m'] and hit(v, q)]
+            if q not in taken and cand:
+                min(cand, key=lambda v: size[id(v)])['q'].append([q, ''])
+                taken.add(q)
         for v in groups:
-            rule = v.pop('m')
-            for q in members:
-                core = {m['id'] for m in lab[q] if m['role'] == 'core'}
-                if rule and q not in taken and ('*' in rule or core & set(rule)):
-                    v['q'].append([q, ''])
-                    taken.add(q)
-            v['drop'] = bool(rule) and not v['q']
+            v['drop'] = bool(v.pop('m')) and not v['q']
         for s in g['secs']:
             if s['k'] == 'var':
                 s['items'] = [v for v in s['items'] if not v.pop('drop')]
