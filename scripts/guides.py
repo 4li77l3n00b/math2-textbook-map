@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Solving skeletons: one page per kind of question, written by Claude in output/thinking/guides.txt.
+"""Solving skeletons: one page per kind of question, written by Claude in output/thinking/guides/<tree id>.txt.
 
-  python3 scripts/guides.py check     parse; report unknown question ids, questions of the tree no group lists,
-                                      examples whose stages do not match the skeleton
+  python3 scripts/guides.py check [ID]     parse; report unknown question ids, questions of the tree no group lists,
+                                           examples whose stages do not match the skeleton
+  python3 scripts/guides.py dump TREE [N]  every question of the kind on one line (key methods, stem, breakthrough),
+                                           for reading before writing its page; with N, at most N lines per
+                                           combination of the kind's own key methods, the rest as ids
+  python3 scripts/guides.py show ID ...    a question in full: stem, steps, breakthrough
 
 A guide belongs to the decision tree of the same id (trees.txt) and covers its questions:
   @ id | 名称                         then the lead paragraph
   # 骨架                              the stages:  "N 名称 | 问自己的问题", then "- 要点"
   # 变形 | 标题 | 说明                groups of questions by what the conclusion looks like:
-                                      "## 长相 | 搭法", "q: 题号(问) …", "- 要点", "! 易错"
+                                      "## 长相 | 搭法", "q: 题号(问) …", "- 要点", "! 易错";
+                                      "m: 方法id …" adds the kind's questions with one of these key methods that no
+                                      group lists by hand and no earlier rule took ("m: *" takes all that are left)
   # 例题 | 标题                       "## 题号 | 看点", then "N: 这一阶段在这道题里是什么" for every stage
   # 对比 | 标题                       "## 标题", "- 题号(问) | 说明", "= 区别"
   # 注 | 标题                         "- 要点"
@@ -33,10 +39,15 @@ def qref(s):
     return ['math2-' + m[1], f'（{m[2]}）' if m[2] else '']
 
 
-def parse(path=OUT / 'guides.txt'):
+def parse():
+    guides = []
+    for path in sorted((OUT / 'guides').glob('*.txt')):
+        guides += parse_file(path)
+    return guides
+
+
+def parse_file(path):
     guides, g, sec, item = [], None, None, None
-    if not path.exists():
-        return guides
     for n, raw in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith('//'):
@@ -63,7 +74,7 @@ def parse(path=OUT / 'guides.txt'):
         elif line.startswith('## '):
             head, *rest = [s.strip() for s in line[3:].split(' | ')]
             if sec['k'] == 'var':
-                item = {'t': head, 'how': rest[0] if rest else '', 'q': [], 'it': [], 'warn': []}
+                item = {'t': head, 'how': rest[0] if rest else '', 'q': [], 'it': [], 'warn': [], 'm': []}
             elif sec['k'] == 'ex':
                 item = {'q': 'math2-' + head, 't': rest[0] if rest else '', 'st': []}
             else:
@@ -71,6 +82,8 @@ def parse(path=OUT / 'guides.txt'):
             sec['items'].append(item)
         elif sec['k'] == 'var' and line.startswith('q: '):
             item['q'] += [qref(s) for s in line[3:].split()]
+        elif sec['k'] == 'var' and line.startswith('m: '):
+            item['m'] += line[3:].split()
         elif sec['k'] == 'var' and line.startswith('! '):
             item['warn'].append(line[2:])
         elif sec['k'] == 'ex' and re.match(r'\d+: ', line):
@@ -83,20 +96,92 @@ def parse(path=OUT / 'guides.txt'):
         elif line.startswith('- '):
             (item['it'] if sec['k'] == 'var' else sec['it']).append(line[2:])
         else:
-            raise ValueError(f'guides.txt line {n}: {line[:40]}')
+            raise ValueError(f'{path.name} line {n}: {line[:40]}')
+    return guides
+
+
+def resolve(guides):
+    """Fill the groups' "m:" rules: questions of the kind by key method, newest first, each taken once."""
+    import trees as dt
+    lab = dt.labels()
+    by_id = {t['id']: t for t in dt.parse()}
+    year = lambda q: -int(q.split('-')[1])
+    for g in guides:
+        groups = [v for s in g['secs'] if s['k'] == 'var' for v in s['items']]
+        taken = {q[0] for v in groups for q in v['q']}
+        members = sorted(dt.members(by_id[g['id']], lab), key=lambda q: (year(q), q)) if g['id'] in by_id else []
+        for v in groups:
+            rule = v.pop('m')
+            for q in members:
+                core = {m['id'] for m in lab[q] if m['role'] == 'core'}
+                if rule and q not in taken and ('*' in rule or core & set(rule)):
+                    v['q'].append([q, ''])
+                    taken.add(q)
+            v['drop'] = bool(rule) and not v['q']
+        for s in g['secs']:
+            if s['k'] == 'var':
+                s['items'] = [v for v in s['items'] if not v.pop('drop')]
     return guides
 
 
 def export():
     """For build_viz.py: the guides by tree id."""
-    return {g['id']: g for g in parse()}
+    return {g['id']: g for g in resolve(parse())}
 
 
-def cmd_check():
+def short(qid):
+    return qid[6:]
+
+
+def cmd_dump(tid, per=0, width=110):
+    import trees as dt
+    import methods as mt
+    lab, tr = dt.labels(), dt.traces()
+    t = next(x for x in dt.parse() if x['id'] == tid)
+    qs = {q['id']: q for q in mt.questions()}
+    clip = lambda s, n: ' '.join(s.split())[:n]
+    rows = []
+    for qid in dt.members(t, lab):
+        core = [m['id'] for m in lab[qid] if m['role'] == 'core']
+        own = sorted(m for m in core if dt.in_scope(m, t['scope']))
+        rows.append((own, -qs[qid]['y'], qid, core))
+    print(f"# {tid} {t['n']}: {len(rows)} questions")
+    seen, more = {}, {}
+    for own, _, qid, core in sorted(rows):
+        key = ' '.join(own)
+        seen[key] = seen.get(key, 0) + 1
+        if int(per) and seen[key] > int(per):
+            more.setdefault(key, []).append(short(qid))
+            continue
+        q = qs[qid]
+        stem = re.sub(r'^[#\s（(]*\d+[)）.、]?\s*(（本题满分\d+分）)?', '', clip(q['stem'], 400))
+        idea = tr[qid]['breakthrough']['idea'] if qid in tr else ''
+        print(f"{short(qid)} [{q['ty']}] {' '.join(core)} | {stem[:int(width)]} ⇒ {clip(idea, 90)}")
+    for key, ids in more.items():
+        print(f"+ {key}: {' '.join(ids)}")
+
+
+def cmd_show(*ids):
+    import trees as dt
+    import methods as mt
+    tr = dt.traces()
+    qs = {q['id']: q for q in mt.questions()}
+    for i in ids:
+        q = qs['math2-' + i]
+        print(f"\n#### {i} [{q['ty']}]\n{' '.join(q['stem'].split())[:600]}")
+        for n, desc, tex in q['steps']:
+            print('  ', n, ' '.join((tex or desc).split())[:230])
+        if q['id'] in tr:
+            print('  突破口:', tr[q['id']]['breakthrough']['idea'][:200])
+
+
+def cmd_check(only=None):
     import trees as dt
     lab = dt.labels()
     by_id = {t['id']: t for t in dt.parse()}
-    for g in parse():
+    for g in resolve(parse()):
+        if only and g['id'] != only:
+            continue
         listed = [q[0] for s in g['secs'] if s['k'] == 'var' for v in s['items'] for q in v['q']]
         refs = listed + [x['q'] for s in g['secs'] if s['k'] == 'ex' for x in s['items']] \
             + [r[0] for s in g['secs'] if s['k'] == 'cmp' for x in s['items'] for r in x['rows']] \
@@ -112,4 +197,5 @@ def cmd_check():
 
 
 if __name__ == '__main__':
-    {'check': cmd_check}[(sys.argv[1:] or ['check'])[0]]()
+    cmd, *rest = sys.argv[1:] or ['check']
+    {'check': cmd_check, 'dump': cmd_dump, 'show': cmd_show}[cmd](*rest)

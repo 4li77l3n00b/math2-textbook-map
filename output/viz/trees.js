@@ -48,6 +48,7 @@ function nodesHtml(t, nodes, path) {
 // also the practice order of the kind (treeSeq).
 const gtx = s => tx(s).replace(/\[\[([\w-]+)\]\]/g, (m, id) => { const q = qById['math2-' + id]; return q ? `<a data-q="${q.id}">${q.y}·${esc(q.lb)}</a>` : m; });
 const gq = ([id, part]) => { const q = qById[id]; return q ? `<a class="g-q${id === TV.hl ? ' hl' : ''}" data-q="${id}" title="看这道题">${q.y}·${esc(q.lb)}${part ? `<small>${esc(part)}</small>` : ''}${trMark(id)}</a>` : ''; };
+const G_CHIPS = 12;  // question chips shown per group before "还有 N 题"
 const gList = (it, cls = '') => it.length ? `<ul class="g-it ${cls}">${it.map(x => `<li>${gtx(x)}</li>`).join('')}</ul>` : '';
 function guideHtml(t, g) {
   let vk = 0;
@@ -57,7 +58,7 @@ function guideHtml(t, g) {
       const k = vk++, first = v.q.map(x => x[0]).find(id => qById[id] && qById[id].th);
       return `<div class="g-var" data-gv="g${k}"><div class="g-vt">${gtx(v.t)}</div>${v.how ? `<div class="g-how">${gtx(v.how)}</div>` : ''}
         ${gList(v.it)}${gList(v.warn, 'warn')}
-        <div class="g-qs">${v.q.map(gq).join('')}${first ? `<a class="g-go" data-train="${t.id}|${first}" title="从这一种的第一道题开始细练">练这一种 ›</a>` : ''}</div></div>`;
+        <div class="g-qs${v.q.length > G_CHIPS + 3 ? ' cut' : ''}">${v.q.map(gq).join('')}${v.q.length > G_CHIPS + 3 ? `<a class="g-more" data-gmore>还有 ${v.q.length - G_CHIPS} 题 ▾</a>` : ''}${first ? `<a class="g-go" data-train="${t.id}|${first}" title="从这一种的第一道题开始细练">练这一种 ›</a>` : ''}</div></div>`;
     }).join('')}`;
     if (s.k === 'ex') return `${head}${s.items.map(x => {
       const q = qById[x.q];
@@ -314,6 +315,7 @@ $('#trMain').addEventListener('click', e => {
   const b = e.target.closest('[data-bopen]');
   if (b) { const p = b.dataset.bopen; if (TV.open.has(p)) TV.open.delete(p); else TV.open.add(p); const sc = $('#trMain').scrollTop; renderTreeMain(); $('#trMain').scrollTop = sc; return; }
   const st = e.target.closest('[data-dtstep]'); if (st) return treeStep(+st.dataset.dtstep);
+  const gm = e.target.closest('[data-gmore]'); if (gm) { gm.parentNode.classList.remove('cut'); gm.remove(); return; }
   const tab = e.target.closest('[data-dttab]'); if (tab) { TV.tab = tab.dataset.dttab; renderTreeMain(); $('#trMain').scrollTop = 0; return; }
   if (e.target.closest('[data-dtlist]')) treeListToggle(TV.nolist);
 });
