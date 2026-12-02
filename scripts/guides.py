@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
-"""Solving skeletons: one page per kind of question, written by Claude in output/thinking/guides/<tree id>.txt.
+"""Solving skeletons: one page per question type, written by Claude in output/thinking/guides/<type id>.txt.
 
-  python3 scripts/guides.py check [ID]     parse; report unknown question ids, questions of the tree no group lists,
-                                           examples whose stages do not match the skeleton
-  python3 scripts/guides.py dump TREE [N]  every question of the kind on one line (key methods, stem, breakthrough),
-                                           for reading before writing its page; with N, at most N lines per
-                                           combination of the kind's own key methods, the rest as ids
-  python3 scripts/guides.py show ID ...    a question in full: stem, steps, breakthrough
+  python3 scripts/guides.py check [ID]          parse; report groups of the type no section covers, unknown ids,
+                                                examples outside the type, examples whose stages do not match
+  python3 scripts/guides.py dump TYPE [N] [W]   the questions of the type, group by group, one per line (part, key
+                                                methods, stem cut to W chars, breakthrough); with N, at most N per group
+  python3 scripts/guides.py show ID ...         a question in full: stem, steps, breakthrough
+  python3 scripts/guides.py pack TYPE           everything a reviewer of the page needs, to stdout: the type's entry in
+                                                the type table, the page, and every question of the type in full
 
-A guide belongs to the decision tree of the same id (trees.txt) and covers its questions:
+The types and their groups are output/thinking/types.txt; which question belongs to which group is
+output/thinking/qtypes/assign.json (scripts/qtypes.py). A page covers the groups of its type:
   @ id | 名称                         then the lead paragraph
   # 骨架                              the stages:  "N 名称 | 问自己的问题", then "- 要点"
-  # 变形 | 标题 | 说明                groups of questions by what the conclusion looks like:
-                                      "## 长相 | 搭法", "q: 题号(问) …", "- 要点", "! 易错";
-                                      "m: 方法id …" adds the kind's questions with one of these key methods that no
-                                      group lists by hand; a question several rules match goes to the rule matching
-                                      the fewest questions ("m: *" takes all that are left)
+  # 变形 | 标题 | 说明                sections of the page, one per group (or a few groups together):
+                                      "## 长相 | 搭法", "g: 组id …" (its questions come from the assignment),
+                                      "- 要点", "! 易错". On the page of the type "choice" a section is filled with
+                                      "j: 题型id …" instead: the judge-a-statement questions of those types ("j: *"
+                                      for the rest)
   # 例题 | 标题                       "## 题号 | 看点", then "N: 这一阶段在这道题里是什么" for every stage
   # 对比 | 标题                       "## 标题", "- 题号(问) | 说明", "= 区别"
   # 注 | 标题                         "- 要点"
 Lines starting with // are comments. Question ids are written without the math2- prefix; [[题号]] in running text
-becomes a link in the viz. The 变形 groups, in file order, are also the practice order of the tree in 思路训练.
+becomes a link in the viz. The 变形 sections, in file order, are also the practice order of the type in 思路训练.
 """
 from pathlib import Path
 import json
@@ -29,6 +31,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import qtypes as qt  # noqa: E402
 
 OUT = ROOT / 'output/thinking'
 KINDS = {'骨架': 'sk', '变形': 'var', '例题': 'ex', '对比': 'cmp', '注': 'note'}
@@ -75,16 +78,14 @@ def parse_file(path):
         elif line.startswith('## '):
             head, *rest = [s.strip() for s in line[3:].split(' | ')]
             if sec['k'] == 'var':
-                item = {'t': head, 'how': rest[0] if rest else '', 'q': [], 'it': [], 'warn': [], 'm': []}
+                item = {'t': head, 'how': rest[0] if rest else '', 'g': [], 'j': [], 'q': [], 'it': [], 'warn': []}
             elif sec['k'] == 'ex':
                 item = {'q': 'math2-' + head, 't': rest[0] if rest else '', 'st': []}
             else:
                 item = {'t': head, 'rows': [], 'eq': ''}
             sec['items'].append(item)
-        elif sec['k'] == 'var' and line.startswith('q: '):
-            item['q'] += [qref(s) for s in line[3:].split()]
-        elif sec['k'] == 'var' and line.startswith('m: '):
-            item['m'] += line[3:].split()
+        elif sec['k'] == 'var' and line.startswith(('g: ', 'j: ')):
+            item[line[0]] += line[3:].split()
         elif sec['k'] == 'var' and line.startswith('! '):
             item['warn'].append(line[2:])
         elif sec['k'] == 'ex' and re.match(r'\d+: ', line):
@@ -101,37 +102,38 @@ def parse_file(path):
     return guides
 
 
+def sections(g):
+    return [v for s in g['secs'] if s['k'] == 'var' for v in s['items']]
+
+
 def resolve(guides):
-    """Fill the groups' "m:" rules: questions of the kind by key method, newest first, each taken once."""
-    import trees as dt
-    lab = dt.labels()
-    by_id = {t['id']: t for t in dt.parse()}
-    year = lambda q: -int(q.split('-')[1])
+    """Fill the sections' questions [[question id, part]] from the assignment: the groups named by "g:", homes first,
+    newest first; on the "choice" page the judge questions of the types named by "j:", each once."""
+    asg = qt.assignments()
+    gt = qt.group_type()
+    year = lambda i: (-int(i.split('-')[1]), i)
+    judge = sorted((i for i, r in asg.items() if r['judge']), key=year)
     for g in guides:
-        groups = [v for s in g['secs'] if s['k'] == 'var' for v in s['items']]
-        taken = {q[0] for v in groups for q in v['q']}
-        members = sorted(dt.members(by_id[g['id']], lab), key=lambda q: (year(q), q)) if g['id'] in by_id else []
-        # a question several rules match goes to the most specific one: the rule matching the fewest questions of
-        # the kind (ties: the earlier group); "*" matches everything, so it comes last
-        core = {q: {m['id'] for m in lab[q] if m['role'] == 'core'} for q in members}
-        hit = lambda v, q: '*' in v['m'] or bool(core[q] & set(v['m']))
-        size = {id(v): sum(hit(v, q) for q in members) for v in groups if v['m']}
-        for q in members:
-            cand = [v for v in groups if v['m'] and hit(v, q)]
-            if q not in taken and cand:
-                min(cand, key=lambda v: size[id(v)])['q'].append([q, ''])
-                taken.add(q)
-        for v in groups:
-            v['drop'] = bool(v.pop('m')) and not v['q']
-        for s in g['secs']:
-            if s['k'] == 'var':
-                s['items'] = [v for v in s['items'] if not v.pop('drop')]
+        seen = set()
+        for v in sections(g):
+            for gid in v['g']:
+                v['q'] += [[i, p and f'（{p}）'] for i, p in qt.members(gid, asg) if i not in seen and not seen.add(i)]
+            for i in judge:
+                if v['j'] and i not in seen and ('*' in v['j'] or gt.get(asg[i]['home']) in v['j']):
+                    v['q'].append([i, ''])
+                    seen.add(i)
     return guides
 
 
 def export():
-    """For build_viz.py: the guides by tree id."""
+    """For build_viz.py: the pages by type id."""
     return {g['id']: g for g in resolve(parse())}
+
+
+def type_members(tid, asg=None):
+    """The question ids a page may draw on: the type's homes and parts; for "choice", the judge questions."""
+    asg = asg or qt.assignments()
+    return [i for i, r in asg.items() if r['judge']] if tid == 'choice' else [i for i, _ in qt.members(tid, asg)]
 
 
 def short(qid):
@@ -140,37 +142,29 @@ def short(qid):
 
 def cmd_dump(tid, per=0, width=110):
     import trees as dt
-    import methods as mt
-    lab, tr = dt.labels(), dt.traces()
-    t = next(x for x in dt.parse() if x['id'] == tid)
-    qs = {q['id']: q for q in mt.questions()}
+    lab, tr, asg = dt.labels(), dt.traces(), qt.assignments()
+    qs = {q['id']: q for q in qt.questions()}
     clip = lambda s, n: ' '.join(s.split())[:n]
-    rows = []
-    for qid in dt.members(t, lab):
-        core = [m['id'] for m in lab[qid] if m['role'] == 'core']
-        own = sorted(m for m in core if dt.in_scope(m, t['scope']))
-        rows.append((own, -qs[qid]['y'], qid, core))
-    print(f"# {tid} {t['n']}: {len(rows)} questions")
-    seen, more = {}, {}
-    for own, _, qid, core in sorted(rows):
-        key = ' '.join(own)
-        seen[key] = seen.get(key, 0) + 1
-        if int(per) and seen[key] > int(per):
-            more.setdefault(key, []).append(short(qid))
-            continue
-        q = qs[qid]
-        stem = re.sub(r'^[#\s（(]*\d+[)）.、]?\s*(（本题满分\d+分）)?', '', clip(q['stem'], 400))
-        idea = tr[qid]['breakthrough']['idea'] if qid in tr else ''
-        print(f"{short(qid)} [{q['ty']}] {' '.join(core)} | {stem[:int(width)]} ⇒ {clip(idea, 90)}")
-    for key, ids in more.items():
-        print(f"+ {key}: {' '.join(ids)}")
+    t = next(x for x in qt.table() if x['id'] == tid)
+    print(f"# {tid} {t['n']}（{t['ask']}）: {len(type_members(tid, asg))} questions")
+    for grp in t['groups']:
+        mem = qt.members(grp['id'], asg)
+        print(f"\n## {grp['id']} {grp['n']} [{len(mem)}] — {grp['crit']}")
+        for k, (qid, part) in enumerate(mem):
+            if int(per) and k >= int(per):
+                print('+ ' + ' '.join(short(i) + (f'({p})' if p else '') for i, p in mem[k:]))
+                break
+            q = qs[qid]
+            core = ' '.join(m['id'] for m in lab.get(qid, []) if m['role'] == 'core')
+            stem = re.sub(r'^[#\s（(]*\d+[)）.、]?\s*(（本题满分\d+分）)?', '', clip(q['stem'], 500))
+            idea = tr[qid]['breakthrough']['idea'] if qid in tr else ''
+            print(f"{short(qid)}{'(' + part + ')' if part else ''} [{q['ty']}] {core} | {stem[:int(width)]} ⇒ {clip(idea, 90)}")
 
 
 def cmd_show(*ids):
     import trees as dt
-    import methods as mt
     tr = dt.traces()
-    qs = {q['id']: q for q in mt.questions()}
+    qs = {q['id']: q for q in qt.questions()}
     for i in ids:
         q = qs['math2-' + i]
         print(f"\n#### {i} [{q['ty']}]\n{' '.join(q['stem'].split())[:600]}")
@@ -180,27 +174,71 @@ def cmd_show(*ids):
             print('  突破口:', tr[q['id']]['breakthrough']['idea'][:200])
 
 
-def cmd_check(only=None):
+def cmd_pack(tid):
     import trees as dt
-    lab = dt.labels()
-    by_id = {t['id']: t for t in dt.parse()}
-    for g in resolve(parse()):
+    lab, asg = dt.labels(), qt.assignments()
+    qs = {q['id']: q for q in qt.questions()}
+    t = next(x for x in qt.table() if x['id'] == tid)
+    print(f"===== 题型 {tid}：{t['n']}（{t['ask']}）=====")
+    for grp in t['groups']:
+        print(f"  {grp['id']} | {grp['n']} | {grp['crit']}")
+    page = OUT / 'guides' / f'{tid}.txt'
+    print(f'\n===== 骨架页 {page} =====\n' + (page.read_text(encoding='utf-8') if page.exists() else '（还没有）'))
+    g = next((x for x in resolve(parse()) if x['id'] == tid), None)
+    print('\n===== 这一类的全部题目（按页面上的组） =====')
+    done = set()
+    for v in sections(g) if g else []:
+        print(f"\n######## 组：{v['t']}（{' '.join(v['g'] + v['j'])}）共 {len(v['q'])} 题")
+        for qid, part in v['q']:
+            done.add(qid)
+            r = asg[qid]
+            print(f"\n{qt.text(qs[qid], lab)}\n归类：home={r['home']}" + (f" hp={r['hp']} parts={json.dumps(r['parts'], ensure_ascii=False)}" if r['parts'] else '')
+                  + (f"（本页收的是 {part}）" if part else '') + (' judge' if r['judge'] else '') + (f" note={r['note']}" if r['note'] else ''))
+    rest = [i for i in type_members(tid, asg) if i not in done]
+    if rest:
+        print('\n######## 属于这一类但页面上没有收的题：' + ' '.join(short(i) for i in rest))
+
+
+def cmd_check(only=None):
+    asg = qt.assignments()
+    types = {t['id']: t for t in qt.table()}
+    pages = resolve(parse())
+    ok = True
+    for g in pages:
         if only and g['id'] != only:
             continue
-        listed = [q[0] for s in g['secs'] if s['k'] == 'var' for v in s['items'] for q in v['q']]
-        refs = listed + [x['q'] for s in g['secs'] if s['k'] == 'ex' for x in s['items']] \
-            + [r[0] for s in g['secs'] if s['k'] == 'cmp' for x in s['items'] for r in x['rows']] \
+        t = types.get(g['id'])
+        secs = sections(g)
+        listed = [q[0] for v in secs for q in v['q']]
+        named = [gid for v in secs for gid in v['g']]
+        own = [x['id'] for x in t['groups']] if t else []
+        mem = set(type_members(g['id'], asg))
+        ex = [x for s in g['secs'] if s['k'] == 'ex' for x in s['items']]
+        refs = [x['q'] for x in ex] + [r[0] for s in g['secs'] if s['k'] == 'cmp' for x in s['items'] for r in x['rows']] \
             + ['math2-' + m for m in re.findall(r'\[\[([\w-]+)', json.dumps(g, ensure_ascii=False))]
-        print(f"{g['id']} {g['n']}: {len(g['sk'])} stages, {len(set(listed))} questions in "
-              f"{sum(len(s['items']) for s in g['secs'] if s['k'] == 'var')} groups")
-        print('  unknown ids:', sorted({q for q in refs if q not in lab}))
-        members = set(dt.members(by_id[g['id']], lab)) if g['id'] in by_id else set()
-        print('  in the tree but in no group:', sorted(members - set(listed)))
-        print('  listed but not in the tree:', sorted(set(listed) - members))
-        print('  examples with a wrong number of stages:',
-              [x['q'] for s in g['secs'] if s['k'] == 'ex' for x in s['items'] if len(x['st']) != len(g['sk'])])
+        bad = {
+            'not a type': [] if t else [g['id']],
+            'groups no section covers': [x for x in own if x not in named],
+            'groups named twice or not of this type': sorted({x for x in named if named.count(x) > 1 or x not in own}),
+            'sections without questions': [v['t'] for v in secs if not v['q']],
+            'questions of the type on no section': sorted(short(i) for i in mem - set(listed)),
+            'unknown question ids': sorted({short(i) for i in refs if i not in asg}),
+            'examples outside the type': [short(x['q']) for x in ex if x['q'] in asg and x['q'] not in mem],
+            'examples with a wrong number of stages': [short(x['q']) for x in ex if len(x['st']) != len(g['sk'])],
+        }
+        print(f"{g['id']} {g['n']}: {len(g['sk'])} stages, {len(set(listed))} questions in {len(secs)} sections, {len(ex)} examples")
+        for k, v in bad.items():
+            if v:
+                ok = False
+                print(f'  {k}: {v}')
+    if not only:
+        missing = [i for i in types if i not in {g['id'] for g in pages}]
+        if missing:
+            ok = False
+            print('types without a page:', missing)
+    return ok
 
 
 if __name__ == '__main__':
     cmd, *rest = sys.argv[1:] or ['check']
-    {'check': cmd_check, 'dump': cmd_dump, 'show': cmd_show}[cmd](*rest)
+    {'check': cmd_check, 'dump': cmd_dump, 'show': cmd_show, 'pack': cmd_pack}[cmd](*rest)

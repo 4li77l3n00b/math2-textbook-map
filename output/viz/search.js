@@ -1,4 +1,4 @@
-/* Global search (Ctrl+K or /): one box over questions, knowledge points, methods, formulas and textbook sections.
+/* Global search (Ctrl+K or /): one box over questions, question types, knowledge points, methods, formulas and textbook sections.
    Results are grouped; ↑↓ to move, Enter to open, Esc to close. Loaded last (needs app.js, methods.js, formulas.js). */
 (() => {
   // inline formulas of a short text rendered once (display $$ shown inline)
@@ -9,7 +9,7 @@
   const GREEK = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', varepsilon: 'ε', epsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
     lambda: 'λ', mu: 'μ', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', varphi: 'φ', phi: 'φ', psi: 'ψ', omega: 'ω' };
   const norm = s => String(s || '').toLowerCase().replace(/\\(varepsilon|varphi|[a-z]+)(?![a-z])/g, (m, w) => GREEK[w] || m);
-  const GROUPS = [['q', '真题'], ['kp', '知识点'], ['m', '方法'], ['fx', '公式'], ['sec', '教材章节']];
+  const GROUPS = [['q', '真题'], ['ty', '题型'], ['kp', '知识点'], ['m', '方法'], ['fx', '公式'], ['sec', '教材章节']];
   let IDX = null;
   // each entry: g group, t title text (scored higher), b body text, open(), html()
   function build() {
@@ -23,6 +23,10 @@
         html: () => `<div class="gs-t">${q.y} 年 第 ${esc(q.lb)} 题 <span class="badge muted">${TYPE[q.ty]}</span> <span class="mkdots on">${markGlyphs(q.id)}</span></div><div class="gs-s">${MARKS[q.id] && MARKS[q.id].n ? `<b>备注</b> ${esc(clip(MARKS[q.id].n, 60))} · ` : ''}${stemHtml(q)}</div>`,
         open: () => openQuestion(q.id) });
     }
+    // question types (thinking.js): the name, what the type asks, and its groups; opens the skeleton page
+    if (typeof TYPES !== 'undefined') for (const t of TYPES) out.push({ g: 'ty', t: norm(t.n), b: norm(t.ask + ' ' + t.sub + ' ' + t.g.map(x => x[1]).join(' ')),
+      html: () => `<div class="gs-t">${esc(t.n)} <span class="muted small">${esc(t.sub)} · 解题骨架</span></div><div class="gs-s">${inl(clip(t.g.map(x => x[1]).join('；'), 110))}</div>`,
+      open: () => go('trees', 'type:' + t.id) });
     for (const k of K) out.push({ g: 'kp', t: norm(k.n), b: norm(k.s),
       html: () => `<div class="gs-t">${inl(k.n)} ${kindBadge(k.k)}</div><div class="gs-s">${inl(clip(k.s, 110))}</div>`,
       open: () => go('cards', k.id) });
@@ -59,7 +63,7 @@
   const box = document.createElement('div');
   box.id = 'gs';
   box.hidden = true;
-  box.innerHTML = `<div class="gs-box"><div class="gs-in"><span class="gs-ic">⌕</span><input type="search" id="gsq" placeholder="搜索真题、知识点、方法、公式、章节… 例如：2010 21、泰勒、伴随矩阵、华里士" autocomplete="off">
+  box.innerHTML = `<div class="gs-box"><div class="gs-in"><span class="gs-ic">⌕</span><input type="search" id="gsq" placeholder="搜索真题、题型、知识点、方法、公式、章节… 例如：2010 21、泰勒、伴随矩阵、渐近线" autocomplete="off">
     <kbd>Esc</kbd></div><div class="gs-res"></div><div class="gs-ft muted small">↑↓ 选择 · Enter 打开 · Ctrl+K 或 / 随时呼出</div></div>`;
   document.body.appendChild(box);
   const q = $('#gsq', box), res = $('.gs-res', box);

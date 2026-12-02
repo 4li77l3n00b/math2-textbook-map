@@ -5,12 +5,27 @@
 const ST = D.strategies || [];
 // question-type decision trees (trees.js draws them): a question belongs to a tree when one of its key methods is in scope
 const TREES = D.trees || [];
-// solving skeletons by tree id (trees.js draws them); their groups are also the practice order of the kind
+// question types by what the question asks (scripts/qtypes.py): q.qt = [home group, home part, [[part, group]], judge].
+// Each type has a skeleton page (D.guides by type id, drawn by trees.js); its sections are also its practice order.
+const TYPES = (D.types || []).map(t => ({ ...t, type: true }));
 const GUIDES = D.guides || {};
+const GTYPE = {};  // group id -> type id
+TYPES.forEach(t => t.g.forEach(([gid]) => { GTYPE[gid] = t.id; }));
 const inScope = (mi, sc) => { const id = D.methods[mi] && D.methods[mi].id; return !!id && sc.some(s => id === s || (s.endsWith('*') && id.startsWith(s.slice(0, -1)))); };
 const inTree = (q, t) => (q.me || []).some(m => m[1] && inScope(m[0], t.sc));
-const qTrees = q => TREES.filter(t => inTree(q, t));
-const treeLinks = q => { const ts = qTrees(q); return ts.length ? `<span class="dt-links">决策树：${ts.map(t => `<a data-tree="${t.id}">${esc(t.n)}</a>`).join('、')}</span>` : ''; };
+// the type "choice" has no home questions: it collects the judge-a-statement questions of all types
+const inType = (q, t) => !!q.qt && (t.id === 'choice' ? !!q.qt[3] : GTYPE[q.qt[0]] === t.id || q.qt[2].some(p => GTYPE[p[1]] === t.id));
+// a kind of question is a type (skeleton page) or a decision tree, addressed as "type:id" / "tree:id" (bare id: type first)
+const inKind = (q, t) => t.type ? inType(q, t) : inTree(q, t);
+const kindKey = t => (t.type ? 'type:' : 'tree:') + t.id;
+function kindByKey(key) {
+  const [k, ...r] = String(key || '').split(':'), id = r.join(':');
+  if (!r.length) return TYPES.find(t => t.id === k) || TREES.find(t => t.id === k) || null;
+  return (k === 'type' ? TYPES : k === 'tree' ? TREES : []).find(t => t.id === id) || null;
+}
+const guideOf = t => t && t.type ? GUIDES[t.id] || null : null;
+const qTypes = q => TYPES.filter(t => inType(q, t));
+const treeLinks = q => { const ts = qTypes(q); return ts.length ? `<span class="dt-links">题型：${ts.map(t => `<a data-kind="type:${t.id}" title="打开这一类的解题骨架页">${esc(t.n)}</a>`).join('、')}</span>` : ''; };
 const STAGE = ['审题定型', '转化化归', '执行计算', '收尾检验'];
 const VD = [['chosen', '✓', '参考做法'], ['fails', '✗', '走不通'], ['worse', '△', '更繁']];
 const tx = s => esc(s).replace(/\n/g, '<br>');  // $…$ is rendered by math() on the container
@@ -70,10 +85,10 @@ const branchQs = (t, br, pool = F) => pool.filter(q => inTree(q, t) && (q.me || 
 // the tree in reading order as a practice sequence: each question once, under the branch matching most of its key methods
 // (first such branch on ties); questions no branch names go last. Branch: {p path, w situation, m methods, crumbs}
 function treeSeq(t) {
-  const g = GUIDES[t.id];
-  if (g) {  // a kind with a skeleton page: its groups, in the order of the page
-    const pool = new Set(F.filter(q => q.th && q.th.d.length && inTree(q, t)).map(q => q.id)), seq = [];
-    g.secs.filter(s => s.k === 'var').flatMap(s => s.items).forEach((v, k) => {
+  const g = guideOf(t);
+  if (t.type) {  // a type: the sections of its skeleton page, in the order of the page
+    const pool = new Set(F.filter(q => q.th && q.th.d.length && inType(q, t)).map(q => q.id)), seq = [];
+    (g ? g.secs : []).filter(s => s.k === 'var').flatMap(s => s.items).forEach((v, k) => {
       const br = { p: 'g' + k, w: v.t, m: [], no: v.how, crumbs: [], ask: '', g: true };
       for (const [id] of v.q) if (pool.delete(id)) seq.push({ id, br });
     });
@@ -121,14 +136,14 @@ const saveTrain = () => { try { localStorage.setItem('math2viz.train', JSON.stri
 const saveOpts = () => { try { localStorage.setItem('math2viz.tOpts', JSON.stringify({ sub: TR.sub, sort: TR.sort, hint: TR.hint, skip: TR.skip })); } catch (e) { /* ignore */ } };
 const trState = id => { const r = TRAIN[id]; return !r ? '' : r.r.every(Boolean) ? 'ok' : 'bad'; };
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const curTree = () => TR.sub.startsWith('tree:') ? TREES.find(t => 'tree:' + t.id === TR.sub) || null : null;
+const curTree = () => /^(tree|type):/.test(TR.sub) ? kindByKey(TR.sub) : null;
 // progress over a list of question ids: practiced, all right, decisions right / total
 function progress(ids) {
   let done = 0, ok = 0, dr = 0, dn = 0;
   for (const id of ids) { const r = TRAIN[id]; if (!r) continue; done++; if (r.r.every(Boolean)) ok++; dr += r.r.filter(Boolean).length; dn += r.r.length; }
   return { n: ids.length, done, ok, bad: done - ok, dr, dn };
 }
-window.treeProgress = (t, br) => progress((br ? branchQs(t, br) : F.filter(q => inTree(q, t))).filter(q => q.th).map(q => q.id));
+window.treeProgress = (t, br) => progress((br ? branchQs(t, br) : F.filter(q => inKind(q, t))).filter(q => q.th).map(q => q.id));
 const progBar = pr => `<span class="tr-bar" title="已练 ${pr.done} / ${pr.n}，全对 ${pr.ok}"><i class="ok" style="width:${pr.n ? pr.ok / pr.n * 100 : 0}%"></i><i class="bad" style="width:${pr.n ? pr.bad / pr.n * 100 : 0}%"></i></span>`;
 
 function trainPool() {
@@ -136,7 +151,7 @@ function trainPool() {
   if (tree && TR.sort === 'tree') { TR.seq = treeSeq(tree); return TR.seq.map(x => qById[x.id]); }
   TR.seq = null;
   const mk = TR.sub.startsWith('mark:') ? TR.sub.slice(5) : null;
-  const qs = F.filter(q => q.th && q.th.d.length && (tree ? inTree(q, tree) : mk ? hasMark(q.id, mk) : !TR.sub || q.sub === TR.sub));
+  const qs = F.filter(q => q.th && q.th.d.length && (tree ? inKind(q, tree) : mk ? hasMark(q.id, mk) : !TR.sub || q.sub === TR.sub));
   const rank = { '': 0, bad: 1, ok: 2 };
   return qs.sort((a, b) => TR.sort === 'todo' ? rank[trState(a.id)] - rank[trState(b.id)] || b.y - a.y
     : TR.sort === 'wrong' ? (trState(b.id) === 'bad') - (trState(a.id) === 'bad') || b.y - a.y
@@ -153,11 +168,12 @@ function renderTrainList() {
     el.dataset.init = 1;
     el.innerHTML = `<div class="ctl"><select id="tsub"><option value="">高数＋线代</option><option value="GS">高数</option><option value="LA">线代</option>
       <optgroup label="我的标记"><option value="mark:any">有标记的题</option>${MARK_KINDS.map(([k, g, n]) => `<option value="mark:${k}">${g} ${n}</option>`).join('')}<option value="mark:note">✎ 有备注</option></optgroup>
-      ${TREES.length ? `<optgroup label="按题型（决策树）">${TREES.map(t => `<option value="tree:${t.id}">${esc(t.n)}</option>`).join('')}</optgroup>` : ''}</select>
-      <select id="tsort"><option value="tree">按决策树的顺序</option><option value="new">新 → 旧</option><option value="todo">先练没做过的</option><option value="wrong">先练做错的</option></select>
+      ${TYPES.length ? `<optgroup label="按题型（解题骨架）">${TYPES.map(t => `<option value="type:${t.id}">${esc(t.n)}</option>`).join('')}</optgroup>` : ''}
+      ${TREES.length ? `<optgroup label="按决策树（方法）">${TREES.map(t => `<option value="tree:${t.id}">${esc(t.n)}</option>`).join('')}</optgroup>` : ''}</select>
+      <select id="tsort"><option value="tree">按题型页的顺序</option><option value="new">新 → 旧</option><option value="todo">先练没做过的</option><option value="wrong">先练做错的</option></select>
       <button class="small" id="trand" title="随机一道（R）">随机一题</button>
       <label class="small" title="下一题时跳过已经全部选对的题"><input type="checkbox" id="tskip">跳过做对的</label>
-      <label class="small" id="thintl" title="做题时就显示这道题在决策树中的分支（会提示方法）"><input type="checkbox" id="thint">提示分支</label></div>
+      <label class="small" id="thintl" title="做题时就显示这道题属于哪一种（会提示做法）"><input type="checkbox" id="thint">提示分支</label></div>
       <div class="lst"><div id="tn" class="muted small" style="padding:6px 12px"></div><div id="trows"></div></div>`;
     const upd = () => {
       const was = curTree();
@@ -174,6 +190,7 @@ function renderTrainList() {
   if (!tree && TR.sort === 'tree') TR.sort = 'new';
   $('#tsub').value = TR.sub; $('#tsort').value = TR.sort;
   $('#tsort option[value="tree"]').hidden = !tree;
+  $('#tsort option[value="tree"]').textContent = tree && !tree.type ? '按决策树的顺序' : '按题型页的顺序';
   $('#tskip').checked = TR.skip; $('#thint').checked = TR.hint;
   $('#thintl').hidden = !(tree && TR.sort === 'tree');
   const qs = trainPool();
@@ -243,15 +260,15 @@ function renderTrainMain() {
   if (tree && TR.seq) {
     const pr = progress(TR.list);
     bar = `<div class="tr-sess"><b>${esc(tree.n)}</b><span class="muted small">第 ${pos + 1} / ${TR.list.length} 题 · 已练 ${pr.done}${pr.dn ? ` · 选对 ${Math.round(pr.dr / pr.dn * 100)}%` : ''}</span>
-      ${progBar(pr)}<a class="small" data-tback title="回到决策树中这道题所在的分支">回到决策树 ›</a></div>`;
+      ${progBar(pr)}<a class="small" data-tback title="回到这道题所在的那一组">${tree.type ? '回到骨架页' : '回到决策树'} ›</a></div>`;
   }
   // finishing the last question of a branch: a small summary of the branch
   let brEnd = '';
   if (finished && sx && (!nx || nx.br !== sx.br)) {
     const bp = progress(TR.seq.filter(y => y.br === sx.br).map(y => y.id));
-    brEnd = `<div class="tr-brend">这一分支练完了：${bp.done}/${bp.n} 题，全对 ${bp.ok} 题${bp.dn ? `，决策选对 ${bp.dr}/${bp.dn}` : ''}</div>`;
+    brEnd = `<div class="tr-brend">这一${sx.br.g ? '种' : '分支'}练完了：${bp.done}/${bp.n} 题，全对 ${bp.ok} 题${bp.dn ? `，决策选对 ${bp.dr}/${bp.dn}` : ''}</div>`;
   }
-  const nextLabel = nx && sx && nx.br !== sx.br ? `下一分支：${tx(clip(brLabel(nx.br), 60))}` : '';
+  const nextLabel = nx && sx && nx.br !== sx.br ? `下一${nx.br.g ? '种' : '分支'}：${tx(clip(brLabel(nx.br), 60))}` : '';
   el.innerHTML = `<div class="kpd train">
     <div class="kpd-top"><button class="icon" data-tlist title="收起或展开左侧列表（L）">${TR.nolist ? '☰ 列表' : '⇤ 收起列表'}</button>
       <span class="crumb muted small">思路训练 · ${q.sub === 'LA' ? '线性代数' : '高等数学'} · ${TYPE[q.ty]}题</span>
@@ -270,11 +287,11 @@ function renderTrainMain() {
         <div class="mk-noteslot" data-note="${q.id}">${markNote(q.id)}</div>
         ${tree ? branchBox(sx, tree, true) : ''}
         ${breakHtml(th)}${stagesHtml(th)}${trapsHtml(th, false)}
-        ${!tree && qTrees(q).length ? `<p class="th-note">${treeLinks(q)}</p>` : ''}
+        ${!tree && treeLinks(q) ? `<p class="th-note">${treeLinks(q)}</p>` : ''}
         <details class="th-fold"><summary>完整解答</summary>${x.ans}${x.steps}</details>
         ${brEnd}
         <div class="th-go">${ni >= 0 ? `<button class="primary" data-tstep="1">下一题 →</button><span class="muted small">Enter</span>${nextLabel ? `<span class="tr-next">${nextLabel}</span>` : ''}`
-          : `<span class="muted">${tree ? '这一类练完了。' : '列表已到底。'}</span>${tree ? ' <a data-tback>回到决策树 ›</a>' : ''}`}
+          : `<span class="muted">${tree ? '这一类练完了。' : '列表已到底。'}</span>${tree ? ` <a data-tback>${tree.type ? '回到骨架页' : '回到决策树'} ›</a>` : ''}`}
           <button class="small" data-tagain>重做</button></div></div>` : ''}
     </div></div>`;
   math(el);
@@ -317,11 +334,13 @@ function trainListToggle(show) {
   $('#v-train').classList.toggle('nolist', TR.nolist);
   const b = $('#tMain [data-tlist]'); if (b) b.textContent = TR.nolist ? '☰ 列表' : '⇤ 收起列表';
 }
-// from a decision tree: practise that kind of question in the tree's order, starting at qid, or where it was left off
-window.trainTree = function (tid, qid) {
-  TR.sub = 'tree:' + tid; TR.sort = 'tree'; saveOpts();
+// from a skeleton page or a decision tree (key "type:id" / "tree:id"): practise that kind of question in its order, starting at qid, or where it was left off
+window.trainTree = function (key, qid) {
+  const t = kindByKey(key);
+  if (!t) return;
+  TR.sub = kindKey(t); TR.sort = 'tree'; saveOpts();
   if (!qid) {
-    const seq = treeSeq(TREES.find(t => t.id === tid));
+    const seq = treeSeq(t);
     const todo = seq.find(x => !TRAIN[x.id]) || seq.find(x => trState(x.id) === 'bad') || seq[0];
     qid = todo && todo.id;
   }
@@ -343,7 +362,7 @@ $('#tMain').addEventListener('click', e => {
   const st = e.target.closest('[data-tstep]'); if (st) return trainStep(+st.dataset.tstep);
   if (e.target.closest('[data-tlist]')) return trainListToggle(TR.nolist);
   if (e.target.closest('[data-tagain]')) { trainStart(TR.cur); renderTrainMain(); return; }
-  if (e.target.closest('[data-tback]')) { const t = curTree(), x = seqOf(TR.cur); if (t && window.treeFocus) treeFocus(t.id, x && x.br.p, TR.cur); return; }
+  if (e.target.closest('[data-tback]')) { const t = curTree(), x = seqOf(TR.cur); if (t && window.treeFocus) treeFocus(kindKey(t), x && x.br.p, TR.cur); return; }
   const ex = e.target.closest('[data-texp]');
   if (ex && !e.target.closest('a, [data-rshow]')) {
     const k = +ex.dataset.texp;
