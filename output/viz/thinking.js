@@ -5,6 +5,8 @@
 const ST = D.strategies || [];
 // question-type decision trees (trees.js draws them): a question belongs to a tree when one of its key methods is in scope
 const TREES = D.trees || [];
+// solving skeletons by tree id (trees.js draws them); their groups are also the practice order of the kind
+const GUIDES = D.guides || {};
 const inScope = (mi, sc) => { const id = D.methods[mi] && D.methods[mi].id; return !!id && sc.some(s => id === s || (s.endsWith('*') && id.startsWith(s.slice(0, -1)))); };
 const inTree = (q, t) => (q.me || []).some(m => m[1] && inScope(m[0], t.sc));
 const qTrees = q => TREES.filter(t => inTree(q, t));
@@ -68,6 +70,17 @@ const branchQs = (t, br, pool = F) => pool.filter(q => inTree(q, t) && (q.me || 
 // the tree in reading order as a practice sequence: each question once, under the branch matching most of its key methods
 // (first such branch on ties); questions no branch names go last. Branch: {p path, w situation, m methods, crumbs}
 function treeSeq(t) {
+  const g = GUIDES[t.id];
+  if (g) {  // a kind with a skeleton page: its groups, in the order of the page
+    const pool = new Set(F.filter(q => q.th && q.th.d.length && inTree(q, t)).map(q => q.id)), seq = [];
+    g.secs.filter(s => s.k === 'var').flatMap(s => s.items).forEach((v, k) => {
+      const br = { p: 'g' + k, w: v.t, m: [], no: v.how, crumbs: [], ask: '', g: true };
+      for (const [id] of v.q) if (pool.delete(id)) seq.push({ id, br });
+    });
+    const rest = { p: null, w: '其他', m: [], crumbs: [] };
+    for (const id of pool) seq.push({ id, br: rest });
+    return seq;
+  }
   const brs = [];
   const walk = (nodes, path, crumbs, ask) => nodes.forEach((x, i) => {
     const p = path + '.' + i;
@@ -200,7 +213,7 @@ function trainStart(id) {
 function branchBox(x, tree, open) {
   if (!x || !x.br.p) return '';
   const path = [...x.br.crumbs, brWhen(x.br)].map(tx).join(' <i>›</i> ');
-  return `<div class="tr-where${open ? '' : ' closed'}"><span class="th-k">在决策树中</span>
+  return `<div class="tr-where${open ? '' : ' closed'}"><span class="th-k">${x.br.g ? '属于哪一种' : '在决策树中'}</span>
     <div class="tr-path">${esc(tree.n)} <i>›</i> ${path}</div>
     ${open ? `<div>${x.br.m.map(mi => `<a class="mtag core" data-method="${D.methods[mi].id}">${esc(D.methods[mi].n)}</a>`).join('')}
       ${x.br.no ? `<span class="muted small">${tx(x.br.no)}</span>` : ''}</div>` : ''}</div>`;

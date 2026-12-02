@@ -287,8 +287,11 @@ def cmd_data():
     # question-type decision trees (trees.py, written by Claude in output/thinking/trees.txt)
     import trees as dt
     trees = dt.export()
+    # solving skeletons (guides.py, written by Claude in output/thinking/guides.txt), by tree id
+    import guides as gd
+    guides = gd.export()
     data = {'books': books, 'nodes': nodes, 'blocks': blocks, 'cards': card_out, 'questions': qs, 'kps': kp_list,
-            'methods': methods, 'strategies': strategies, 'trees': trees,
+            'methods': methods, 'strategies': strategies, 'trees': trees, 'guides': guides,
             'built': __import__('datetime').date.today().isoformat()}
     OUT.mkdir(parents=True, exist_ok=True)
     js = 'window.DATA=' + json.dumps(data, ensure_ascii=False, separators=(',', ':')) + ';\n'

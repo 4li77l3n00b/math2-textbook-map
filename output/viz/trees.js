@@ -2,7 +2,7 @@
    of question, what to look at first and which method each situation calls for. A question belongs to a tree when one of
    its key methods is in the tree's scope. Each branch lists its methods and opens the questions that use them as a key
    method. Loaded after app.js, methods.js and thinking.js. */
-const TV = { cur: null, open: new Set(), nolist: false };
+const TV = { cur: null, open: new Set(), nolist: false, tab: 'guide' };  // tab: for kinds with a skeleton page
 try { TV.nolist = localStorage.getItem('math2viz.dtNoList') === '1'; } catch (e) { /* default */ }
 const treeQs = (t, pool = F) => pool.filter(q => inTree(q, t));
 // subject of a tree: the method group of its first scope entry
@@ -16,7 +16,7 @@ function renderTreeList() {
     if (gr !== g) { g = gr; html += `<div class="qyr">${esc(gr)}</div>`; }
     const n = treeQs(t).length, pr = treeProgress(t);
     html += `<div class="qrow dt-row${t.id === TV.cur ? ' cur' : ''}" data-tsel="${t.id}"><div class="h"><b>${esc(t.n)}</b>
-      <span class="muted small">${pr.done ? `${pr.done}/` : ''}${n} 题</span>${t.r.length ? '' : '<span class="badge muted">待写</span>'}</div>
+      <span class="muted small">${pr.done ? `${pr.done}/` : ''}${n} 题</span>${GUIDES[t.id] ? '<span class="badge g-badge" title="有解题骨架页">骨架</span>' : ''}${t.r.length ? '' : '<span class="badge muted">待写</span>'}</div>
       ${pr.done ? progBar(pr) : ''}</div>`;
   }
   el.innerHTML = `<div class="lst">${html || '<p class="muted small" style="padding:6px 12px">还没有决策树。</p>'}</div>`;
@@ -41,6 +41,40 @@ function nodesHtml(t, nodes, path) {
       ${x.s.length ? `<div class="dt-sub">${nodesHtml(t, x.s, p)}</div>` : ''}</div>`;
   }).join('');
 }
+/* ---------- 解题骨架 ---------- */
+// A skeleton page (output/thinking/guides.txt, written by Claude after reading every question of the kind): the stages
+// such a question goes through, the forms its conclusion takes and how each is handled, a few questions laid out on
+// the same stages, look-alikes told apart. Shown in front of the tree for the kinds that have one; its groups are
+// also the practice order of the kind (treeSeq).
+const gtx = s => tx(s).replace(/\[\[([\w-]+)\]\]/g, (m, id) => { const q = qById['math2-' + id]; return q ? `<a data-q="${q.id}">${q.y}·${esc(q.lb)}</a>` : m; });
+const gq = ([id, part]) => { const q = qById[id]; return q ? `<a class="g-q${id === TV.hl ? ' hl' : ''}" data-q="${id}" title="看这道题">${q.y}·${esc(q.lb)}${part ? `<small>${esc(part)}</small>` : ''}${trMark(id)}</a>` : ''; };
+const gList = (it, cls = '') => it.length ? `<ul class="g-it ${cls}">${it.map(x => `<li>${gtx(x)}</li>`).join('')}</ul>` : '';
+function guideHtml(t, g) {
+  let vk = 0;
+  const secs = g.secs.map(s => {
+    const head = s.t ? `<h2 class="g-h">${gtx(s.t)}</h2>` : '';
+    if (s.k === 'var') return `${head}${s.lead ? `<p class="g-lead">${gtx(s.lead)}</p>` : ''}${s.items.map(v => {
+      const k = vk++, first = v.q.map(x => x[0]).find(id => qById[id] && qById[id].th);
+      return `<div class="g-var" data-gv="g${k}"><div class="g-vt">${gtx(v.t)}</div>${v.how ? `<div class="g-how">${gtx(v.how)}</div>` : ''}
+        ${gList(v.it)}${gList(v.warn, 'warn')}
+        <div class="g-qs">${v.q.map(gq).join('')}${first ? `<a class="g-go" data-train="${t.id}|${first}" title="从这一种的第一道题开始细练">练这一种 ›</a>` : ''}</div></div>`;
+    }).join('')}`;
+    if (s.k === 'ex') return `${head}${s.items.map(x => {
+      const q = qById[x.q];
+      return !q ? '' : `<div class="g-ex"><div class="g-exh">${gq([q.id, ''])}<b>${gtx(x.t)}</b></div>
+        <div class="g-stem tex" data-q="${q.id}" title="看这道题">${stemHtml(q)}</div>
+        <div class="g-st">${x.st.map((v, i) => `<span class="g-sn s${i}">${esc((g.sk[i] || {}).n || '')}</span><span>${gtx(v)}</span>`).join('')}</div></div>`;
+    }).join('')}`;
+    if (s.k === 'cmp') return `${head}${s.items.map(x => `<div class="g-cmp"><div class="g-vt">${gtx(x.t)}</div>
+        <div class="g-rows">${x.rows.map(([id, part, text]) => `${gq([id, part])}<span>${gtx(text)}</span>`).join('')}</div>
+        ${x.eq ? `<div class="g-eq">${gtx(x.eq)}</div>` : ''}</div>`).join('')}`;
+    return `${head}${gList(s.it)}`;
+  }).join('');
+  return `${g.lead ? `<p class="g-top">${gtx(g.lead)}</p>` : ''}
+    <div class="g-sk">${g.sk.map((st, i) => `<div class="g-stage"><span class="g-num s${i}">${i + 1}</span>
+      <div class="g-sh"><b>${esc(st.n)}</b><span>${gtx(st.ask)}</span></div>${gList(st.it)}</div>`).join('')}</div>
+    ${secs}`;
+}
 function renderTreeMain() {
   const el = $('#trMain');
   const t = TREES.find(x => x.id === TV.cur);
@@ -48,10 +82,19 @@ function renderTreeMain() {
   if (WK.on && WK.tid === t.id) return renderWalk();
   const qs = treeQs(t), pos = TREES.indexOf(t), pr = treeProgress(t), ws = walkStats(t);
   const resume = pr.done && pr.done < pr.n;
-  el.innerHTML = `<div class="kpd dtree">
-    <div class="kpd-top"><button class="icon" data-dtlist title="收起或展开左侧列表（L）">${TV.nolist ? '☰ 列表' : '⇤ 收起列表'}</button>
-      <span class="crumb muted small">决策树 · ${esc(treeGroup(t))}</span>
-      <span class="kp-nav"><button class="icon" data-dtstep="-1" ${pos > 0 ? '' : 'disabled'} title="上一类（K）">↑</button><span class="muted small">${pos + 1} / ${TREES.length}</span><button class="icon" data-dtstep="1" ${pos < TREES.length - 1 ? '' : 'disabled'} title="下一类（J）">↓</button></span></div>
+  const g = GUIDES[t.id], guide = g && TV.tab !== 'tree';
+  const top = `<div class="kpd-top"><button class="icon" data-dtlist title="收起或展开左侧列表（L）">${TV.nolist ? '☰ 列表' : '⇤ 收起列表'}</button>
+      <span class="crumb muted small">${guide ? '解题骨架' : '决策树'} · ${esc(treeGroup(t))}</span>
+      ${g ? `<span class="seg">${[['guide', '骨架'], ['tree', '决策树']].map(([k, l]) => `<button class="small${(k === 'guide') === !!guide ? ' on' : ''}" data-dttab="${k}">${l}</button>`).join('')}</span>` : ''}
+      <span class="kp-nav"><button class="icon" data-dtstep="-1" ${pos > 0 ? '' : 'disabled'} title="上一类（K）">↑</button><span class="muted small">${pos + 1} / ${TREES.length}</span><button class="icon" data-dtstep="1" ${pos < TREES.length - 1 ? '' : 'disabled'} title="下一类（J）">↓</button></span></div>`;
+  if (guide) {
+    el.innerHTML = `<div class="kpd dtree guide">${top}<div class="th-col">
+      <h1 class="kp-title">${esc(g.n)} <span class="muted small">${qs.length} 题</span></h1>
+      ${guideHtml(t, g)}
+      ${qs.some(q => q.th) ? `<div class="dt-go g-end"><button class="primary" data-dttrain="${t.id}" title="按这一页各组的顺序${resume ? '，从第一道没练过的题' : ''}开始，逐个决策点细练">${resume ? '继续细练' : pr.done ? '再细练一遍' : '按这一页的顺序细练'} →</button>
+        ${pr.done ? `<span class="muted small">已练 ${pr.done} / ${pr.n}，全对 ${pr.ok}</span>${progBar(pr)}` : ''}</div>` : ''}
+    </div></div>`;
+  } else el.innerHTML = `<div class="kpd dtree">${top}
     <div class="th-col">
       <h1 class="kp-title">${esc(t.n)} <span class="muted small">${qs.length} 题</span></h1>
       ${t.ab ? `<p class="dt-ab">${tx(t.ab)}</p>` : ''}
@@ -79,9 +122,14 @@ window.renderTrees = function (arg) {
 // from the training page: show the tree with the question's branch open and the question highlighted
 window.treeFocus = function (tid, path, qid) {
   TV.cur = tid; TV.open.clear(); TV.hl = qid;
-  if (path) TV.open.add(path);
+  const guide = GUIDES[tid] && /^g\d+$/.test(path || '');
+  if (GUIDES[tid]) TV.tab = guide ? 'guide' : 'tree';
+  if (path && !guide) TV.open.add(path);
   if (location.hash === '#trees/' + tid) renderTrees(tid); else go('trees', tid);
-  setTimeout(() => { const r = $('#trMain .dt-qi.hl') || (path && $(`#trMain [data-bopen="${path}"]`)); if (r) r.scrollIntoView({ block: 'center' }); }, 30);
+  setTimeout(() => {
+    const r = guide ? $(`#trMain [data-gv="${path}"]`) : $('#trMain .dt-qi.hl') || (path && $(`#trMain [data-bopen="${path}"]`));
+    if (r) r.scrollIntoView({ block: 'center' });
+  }, 30);
 };
 function treeStep(d) {
   const i = TREES.findIndex(t => t.id === TV.cur) + d;
@@ -266,6 +314,7 @@ $('#trMain').addEventListener('click', e => {
   const b = e.target.closest('[data-bopen]');
   if (b) { const p = b.dataset.bopen; if (TV.open.has(p)) TV.open.delete(p); else TV.open.add(p); const sc = $('#trMain').scrollTop; renderTreeMain(); $('#trMain').scrollTop = sc; return; }
   const st = e.target.closest('[data-dtstep]'); if (st) return treeStep(+st.dataset.dtstep);
+  const tab = e.target.closest('[data-dttab]'); if (tab) { TV.tab = tab.dataset.dttab; renderTreeMain(); $('#trMain').scrollTop = 0; return; }
   if (e.target.closest('[data-dtlist]')) treeListToggle(TV.nolist);
 });
 document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('[data-tree]'); if (a) { closeModal(); go('trees', a.dataset.tree); } });
